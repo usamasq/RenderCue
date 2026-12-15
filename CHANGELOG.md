@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.4] - 2026-12-15
+
+### Fixed
+
+- **FFmpeg / Video Output**: Jobs set to a video format no longer fail silently. They now render as one animation into a single video file (e.g. `Scene_0001-0250.mp4`) using the scene's encoding settings.
+- **Format Override on Blender 5.x**: Overriding the format to FFmpeg or OpenEXR Multilayer now sets the required media type instead of silently falling back to PNG.
+- **GPU Rendering in Background**: The background render now uses the Cycles compute device settings (backend and enabled GPUs) from the running session, even if preferences were never saved. Before, it could silently render on CPU.
+- **Failed Jobs Reported as Completed**: A job with failed frames is now marked **Failed**, and the queue ends with an error instead of "All Jobs Completed".
+
+### Added
+
+- **Pre-render Warnings**: The queue check now flags video output jobs and Cycles jobs that will render on the CPU while a GPU is available or selected.
+
 ## [1.1.3] - 2025-12-09
 
 ### Fixed

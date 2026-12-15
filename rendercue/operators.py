@@ -522,6 +522,9 @@ class RENDERCUE_OT_validate_queue(bpy.types.Operator):
                 if job.view_layer not in [vl.name for vl in job.scene.view_layers]:
                     errors.append(f"Job {i+1}: View layer '{job.view_layer}' not found in scene '{job.scene.name}'")
 
+            for note in ui_helpers.get_job_render_notes(context, job, i + 1):
+                self.report({'WARNING'}, note)
+
             # Warn about extreme resolutions
             if job.override_resolution:
                 res_x = job.scene.render.resolution_x if job.scene else 1920

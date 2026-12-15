@@ -364,6 +364,52 @@ def get_mixed_engine_warning(settings):
     
     return None
 
+def get_job_render_notes(context, job, job_num):
+    """Warnings about how a job will actually be rendered.
+
+    Covers video output (rendered as a single animation file) and Cycles jobs
+    that will end up on the CPU even though a GPU may be expected.
+
+    Returns:
+        list[str]: Human-readable warnings (empty if nothing to report).
+    """
+    notes = []
+    scene = job.scene
+    if not scene:
+        return notes
+    label = f"Job {job_num} ({scene.name})"
+
+    # Video output
+    fmt = job.render_format if job.override_format else version_compat.get_image_format(scene)
+    if version_compat.is_movie_format(fmt):
+        if fmt == 'FFMPEG':
+            try:
+                ff = scene.render.ffmpeg
+                detail = f" as {ff.format}/{ff.codec}"
+            except AttributeError:
+                detail = ""
+        else:
+            detail = ""
+        notes.append(f"{label}: video output{detail}. Rendered as one file using the "
+                     f"scene's Output > Encoding settings; pause applies between frames")
+
+    # Device
+    engine = job.render_engine if job.override_engine else scene.render.engine
+    if engine == 'CYCLES':
+        try:
+            device = job.device if job.override_device else scene.cycles.device
+            backend = context.preferences.addons['cycles'].preferences.compute_device_type
+        except (AttributeError, KeyError):
+            device, backend = None, None
+        if device == 'GPU' and backend == 'NONE':
+            notes.append(f"{label}: set to GPU but no GPU backend is selected in "
+                         f"Preferences > System > Cycles Render Devices; it will render on CPU")
+        elif device == 'CPU' and backend not in (None, 'NONE'):
+            notes.append(f"{label}: Cycles device is CPU although a {backend} GPU is "
+                         f"available. Enable the Device override to render on GPU")
+    return notes
+
+
 def validate_queue_for_render(context):
     """Run comprehensive validation checks and return warnings and errors.
     
@@ -439,6 +485,8 @@ def validate_queue_for_render(context):
         if job.override_view_layer and job.view_layer and job.scene:
             if job.view_layer not in [vl.name for vl in job.scene.view_layers]:
                 errors.append(f"Job {job_num}: View layer '{job.view_layer}' not found in scene '{job.scene.name}'")
+
+        warnings.extend(get_job_render_notes(context, job, job_num))
 
         # Warn about extreme resolutions
         if job.override_resolution:

@@ -121,6 +121,26 @@ def get_image_format(scene):
         return 'PNG'  # Safe default
 
 
+def _set_media_type_for(scene, format_id):
+    """Blender 5.0+: pick the media type that offers format_id.
+
+    Since 5.0, video and multilayer EXR formats are only valid after
+    image_settings.media_type is set to 'VIDEO' / 'MULTI_LAYER_IMAGE'.
+    No-op on older versions.
+    """
+    settings = scene.render.image_settings
+    if not hasattr(settings, 'media_type'):
+        return
+    if is_movie_format(format_id):
+        media_type = 'VIDEO'
+    elif format_id == 'OPEN_EXR_MULTILAYER':
+        media_type = 'MULTI_LAYER_IMAGE'
+    else:
+        media_type = 'IMAGE'
+    if settings.media_type != media_type:
+        settings.media_type = media_type
+
+
 def set_image_format(scene, format_id):
     """
     Set image format with version-agnostic error handling.
@@ -140,6 +160,7 @@ def set_image_format(scene, format_id):
         - error_msg: Error message if failed, None if success
     """
     try:
+        _set_media_type_for(scene, format_id)
         scene.render.image_settings.file_format = format_id
         return (True, format_id, None)
     except TypeError as e:
@@ -154,6 +175,7 @@ def set_image_format(scene, format_id):
             if fallback == format_id:
                 continue  # Already tried this
             try:
+                _set_media_type_for(scene, fallback)
                 scene.render.image_settings.file_format = fallback
                 logging.getLogger("RenderCue").warning(f"Using fallback format: {fallback}")
                 return (False, fallback, f"Format '{format_id}' incompatible, using '{fallback}'")
@@ -165,3 +187,95 @@ def set_image_format(scene, format_id):
         return (False, current, f"Could not set format '{format_id}': {error_msg}")
     except AttributeError as e:
         return (False, 'PNG', f"Image settings not available: {e}")
+
+
+# Video container formats: Blender writes these as one file per render,
+# so they must be rendered as an animation rather than frame by frame.
+MOVIE_FORMATS = {'FFMPEG', 'AVI_JPEG', 'AVI_RAW', 'H264', 'XVID', 'THEORA', 'QUICKTIME'}
+
+
+def is_movie_format(format_id):
+    """Return True if the given file format writes a video file."""
+    return format_id in MOVIE_FORMATS
+
+
+def scene_is_movie_output(scene):
+    """Return True if the scene is currently set to write a video file."""
+    try:
+        return bool(scene.render.is_movie_format)
+    except AttributeError:
+        return is_movie_format(get_image_format(scene))
+
+
+def capture_cycles_devices(context):
+    """Snapshot the Cycles compute device settings of this Blender session.
+
+    The background render runs in a separate Blender process that only sees
+    the *saved* user preferences. Capturing these lets the worker use the same
+    GPU backend and devices as the UI, even if preferences were never saved.
+
+    Returns:
+        dict or None: {'compute_device_type': str, 'devices': [{id, type, use}]}
+    """
+    try:
+        cprefs = context.preferences.addons['cycles'].preferences
+    except (KeyError, AttributeError):
+        return None
+    try:
+        return {
+            'compute_device_type': cprefs.compute_device_type,
+            'devices': [
+                {'id': d.id, 'type': d.type, 'use': bool(d.use)}
+                for d in cprefs.devices
+            ],
+        }
+    except AttributeError:
+        return None
+
+
+def apply_cycles_devices(context, data):
+    """Apply a snapshot from capture_cycles_devices() in the current process.
+
+    Returns:
+        tuple: (compute_device_type, [names of enabled GPU devices]) or None.
+    """
+    if not data:
+        return None
+    try:
+        cprefs = context.preferences.addons['cycles'].preferences
+    except (KeyError, AttributeError):
+        return None
+
+    device_type = data.get('compute_device_type', 'NONE')
+    try:
+        cprefs.compute_device_type = device_type
+    except (TypeError, AttributeError) as e:
+        logging.getLogger("RenderCue").warning(
+            f"Cannot use Cycles compute device type '{device_type}' in background: {e}")
+        return (getattr(cprefs, 'compute_device_type', 'NONE'), [])
+
+    # Populate the device list for the chosen backend
+    try:
+        if hasattr(cprefs, 'refresh_devices'):
+            cprefs.refresh_devices()
+        else:
+            cprefs.get_devices()
+    except Exception as e:
+        logging.getLogger("RenderCue").warning(f"Could not refresh Cycles devices: {e}")
+
+    wanted = {d['id']: d['use'] for d in data.get('devices', [])}
+    enabled = []
+    for dev in cprefs.devices:
+        if dev.id in wanted:
+            dev.use = wanted[dev.id]
+        if dev.use and dev.type != 'CPU':
+            enabled.append(dev.name)
+
+    # Saved list did not match any GPU here: enable every GPU of the chosen type
+    if device_type != 'NONE' and not enabled:
+        for dev in cprefs.devices:
+            if dev.type == device_type:
+                dev.use = True
+                enabled.append(dev.name)
+
+    return (device_type, enabled)

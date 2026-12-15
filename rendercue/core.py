@@ -19,7 +19,7 @@ import shutil
 import uuid
 from .constants import (
     MANIFEST_JOBS, MANIFEST_GLOBAL_OUTPUT, MANIFEST_OUTPUT_LOCATION,
-    MANIFEST_RENUMBER_OUTPUT,
+    MANIFEST_RENUMBER_OUTPUT, MANIFEST_CYCLES_DEVICES,
     JOB_SCENE_NAME, JOB_FRAME_START, JOB_FRAME_END, JOB_OVERRIDE_FRAME_RANGE,
     JOB_OVERRIDE_OUTPUT, JOB_OUTPUT_PATH, JOB_OVERRIDE_RESOLUTION,
     JOB_RESOLUTION_SCALE, JOB_OVERRIDE_SAMPLES, JOB_SAMPLES,
@@ -100,6 +100,7 @@ class StateManager:
             MANIFEST_GLOBAL_OUTPUT: settings.global_output_path,
             MANIFEST_OUTPUT_LOCATION: settings.output_location,
             MANIFEST_RENUMBER_OUTPUT: context.preferences.addons[__package__].preferences.renumber_frame_step_output,
+            MANIFEST_CYCLES_DEVICES: version_compat.capture_cycles_devices(context),
             MANIFEST_JOBS: []
         }
         
@@ -618,6 +619,9 @@ class BackgroundWorker:
         self.job_progress = []
         self.job_timings = []
         self.logger = None
+        self.rendering_movie = False
+        self.gpu_backend = None
+        self.gpu_devices = []
         
     def load_manifest(self):
         """Load the render job manifest from disk.
@@ -860,6 +864,36 @@ class BackgroundWorker:
 
         self.log_status(msg, etr=etr, last_frame=preview_path)
 
+        # Video jobs render as one animation, so the render loop cannot check
+        # for pause between frames. Block here instead (between frames).
+        if self.rendering_movie:
+            self.check_pause()
+
+    def apply_gpu_settings(self):
+        """Use the UI session's Cycles GPU settings in this background process.
+
+        A background Blender only loads the saved user preferences, so without
+        this a GPU backend chosen but never saved would silently fall back to CPU.
+        """
+        try:
+            result = version_compat.apply_cycles_devices(
+                bpy.context, self.manifest.get(MANIFEST_CYCLES_DEVICES))
+        except Exception as e:
+            self.logger.warning(f"Could not apply Cycles device settings: {e}")
+            return
+        if result is None:
+            self.logger.info("No Cycles device settings received; using saved preferences")
+            return
+        device_type, enabled = result
+        self.gpu_backend = device_type
+        self.gpu_devices = enabled
+        if device_type == 'NONE' or not enabled:
+            self.logger.warning(
+                "No Cycles GPU devices available in background process: "
+                "Cycles scenes set to GPU will render on CPU")
+        else:
+            self.logger.info(f"Cycles GPU backend {device_type}: {', '.join(enabled)}")
+
 
     def run(self):
         """Main execution loop for the background worker."""
@@ -871,6 +905,7 @@ class BackgroundWorker:
         version_compat.log_version_info()
         self.logger.info(f"Starting Background Render: {self.total_jobs} jobs")
         
+        self.apply_gpu_settings()
         self.calculate_total_frames()
         self.start_time = time.time()
         
@@ -897,7 +932,8 @@ class BackgroundWorker:
                 continue
                 
             scene = bpy.data.scenes[scene_name]
-            bpy.context.window.scene = scene
+            if getattr(bpy.context, 'window', None):
+                bpy.context.window.scene = scene
             
             # Track scene usage for naming
             if scene_name not in scene_usage_count:
@@ -996,7 +1032,10 @@ class BackgroundWorker:
                 scene.render.resolution_percentage = job[JOB_RESOLUTION_SCALE]
                 
             if job[JOB_OVERRIDE_FORMAT]:
-                scene.render.image_settings.file_format = job[JOB_RENDER_FORMAT]
+                ok, actual, err = version_compat.set_image_format(scene, job[JOB_RENDER_FORMAT])
+                if not ok:
+                    self.logger.warning(f"{scene_name}: {err}")
+                    self.log_status(f"{scene_name}: {err}", error=err)
                 
             if job[JOB_OVERRIDE_SAMPLES]:
                 if scene.render.engine == 'CYCLES':
@@ -1023,6 +1062,13 @@ class BackgroundWorker:
                 if job.get(JOB_OVERRIDE_DEVICE, False):
                     target_device = job[JOB_DEVICE] # 'CPU' or 'GPU'
                     scene.cycles.device = target_device
+
+                if scene.cycles.device == 'GPU' and self.gpu_backend is not None and not self.gpu_devices:
+                    self.logger.warning(
+                        f"{scene_name}: set to GPU but no GPU device is enabled in "
+                        f"Preferences > System > Cycles Render Devices; rendering on CPU")
+                else:
+                    self.logger.info(f"{scene_name}: Cycles device {scene.cycles.device}")
                     
                     # If GPU is selected, we might need to ensure preferences are set correctly
                     # But changing system preferences from a background job is risky/complex.
@@ -1045,42 +1091,48 @@ class BackgroundWorker:
                         pass
 
             # Render Loop
-            current_frame = frame_start
-            while current_frame <= frame_end:
-                # Check for Pause
-                self.check_pause()
+            if version_compat.scene_is_movie_output(scene):
+                self.render_movie_job(i, scene, scene_name, output_dir,
+                                      frame_start, frame_end, frame_step)
+            else:
+                current_frame = frame_start
+                while current_frame <= frame_end:
+                    # Check for Pause
+                    self.check_pause()
                 
-                # Set Frame
-                scene.frame_set(current_frame)
+                    # Set Frame
+                    scene.frame_set(current_frame)
                 
-                # Construct Filename
-                # Standard naming: SceneName_0001...
-                file_name = f"{scene_name}_{current_frame:04d}"
+                    # Construct Filename
+                    # Standard naming: SceneName_0001...
+                    file_name = f"{scene_name}_{current_frame:04d}"
                 
-                full_path = os.path.join(output_dir, file_name)
-                scene.render.filepath = full_path
+                    full_path = os.path.join(output_dir, file_name)
+                    scene.render.filepath = full_path
                 
-                # Render Frame
-                try:
-                    self.log_status(f"Rendering {scene_name} (Frame {current_frame})", etr="Calculating...")
-                    self.logger.info(f"Rendering frame {current_frame} to {full_path}")
+                    # Render Frame
+                    try:
+                        self.log_status(f"Rendering {scene_name} (Frame {current_frame})", etr="Calculating...")
+                        self.logger.info(f"Rendering frame {current_frame} to {full_path}")
                     
-                    bpy.ops.render.render(write_still=True)
+                        bpy.ops.render.render(write_still=True, scene=scene.name)
                     
-                except Exception as e:
-                    msg = f"Error rendering {scene_name} frame {current_frame}: {str(e)}"
-                    self.logger.error(msg)
-                    self.log_status(msg, error=str(e))
-                    self.job_statuses[i] = 'FAILED'
+                    except Exception as e:
+                        msg = f"Error rendering {scene_name} frame {current_frame}: {str(e)}"
+                        self.logger.error(msg)
+                        self.log_status(msg, error=str(e))
+                        self.job_statuses[i] = 'FAILED'
                 
-                current_frame += frame_step
+                    current_frame += frame_step
 
-            # Job Finished
-            self.job_statuses[i] = 'COMPLETED'
+            # Job Finished (keep FAILED if any frame failed)
+            if self.job_statuses[i] != 'FAILED':
+                self.job_statuses[i] = 'COMPLETED'
             self.job_timings[i]['end'] = time.time()
             
             # Renumber Output if enabled
-            if self.manifest.get(MANIFEST_RENUMBER_OUTPUT, False) and frame_step > 1:
+            if (self.manifest.get(MANIFEST_RENUMBER_OUTPUT, False) and frame_step > 1
+                    and not version_compat.scene_is_movie_output(scene)):
                 try:
                     # Construct pattern based on scene name
                     # We assume standard naming used in render loop: f"{scene_name}_{current_frame:04d}"
@@ -1096,8 +1148,58 @@ class BackgroundWorker:
                 except Exception as e:
                     self.logger.error(f"Renumbering failed: {e}")
 
-        self.log_status("All Jobs Completed", finished=True)
+        failed = self.job_statuses.count('FAILED')
+        if failed:
+            self.log_status(f"Finished with {failed} failed job(s). See log for details.",
+                            finished=True, error=f"{failed} job(s) failed")
+        else:
+            self.log_status("All Jobs Completed", finished=True)
         self.logger.info("Background Render Complete")
+
+    def render_movie_job(self, i, scene, scene_name, output_dir,
+                         frame_start, frame_end, frame_step):
+        """Render a job whose output is a video file (FFmpeg etc.).
+
+        Video formats cannot be written one still at a time, so the whole range
+        is rendered as a single animation into one file.
+        """
+        scene.frame_start = frame_start
+        scene.frame_end = frame_end
+        scene.frame_step = frame_step
+        # Blender appends the frame range and container extension,
+        # e.g. "Scene_0001-0250.mp4"
+        scene.render.filepath = os.path.join(output_dir, f"{scene_name}_")
+        scene.render.use_file_extension = True
+
+        self.rendering_movie = True
+        try:
+            self.log_status(f"Rendering {scene_name} to video (frames {frame_start}-{frame_end})",
+                            etr="Calculating...")
+            self.logger.info(f"Rendering video {scene_name} frames {frame_start}-{frame_end} "
+                             f"step {frame_step} to {output_dir}")
+            bpy.ops.render.render(animation=True, scene=scene.name)
+        except Exception as e:
+            msg = f"Error rendering video for {scene_name}: {e}"
+            self.logger.error(msg)
+            self.log_status(msg, error=str(e))
+            self.job_statuses[i] = 'FAILED'
+        finally:
+            self.rendering_movie = False
+
+        # A video render that wrote nothing is a failure, not a success
+        if self.job_statuses[i] != 'FAILED':
+            prefix = f"{scene_name}_"
+            try:
+                written = [f for f in os.listdir(output_dir)
+                           if f.startswith(prefix)
+                           and os.path.getsize(os.path.join(output_dir, f)) > 0]
+            except OSError:
+                written = []
+            if not written:
+                msg = f"{scene_name}: video render produced no file in {output_dir}"
+                self.logger.error(msg)
+                self.log_status(msg, error=msg)
+                self.job_statuses[i] = 'FAILED'
 
     def check_pause(self):
         """Check for pause signal file and block execution if found."""

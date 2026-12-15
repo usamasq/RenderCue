@@ -75,6 +75,19 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.2 LTS through 5
 
 ![Rendering](assets/Features3.jpg)
 
+### Video Output (FFmpeg)
+
+- Jobs whose output format is **FFmpeg Video** (set in the scene or via the Format override) are rendered as a single animation into one file, e.g. `Scene_0001-0250.mp4`.
+- Container, codec and quality come from the scene's **Output Properties > Encoding** panel. FFmpeg is built into Blender, so no external executable is needed.
+- Pause takes effect between frames. Cancelling a video job leaves an incomplete file.
+- "Renumber frame step output" does not apply to video jobs.
+
+### GPU Rendering
+
+- Renders run in a separate background Blender process. RenderCue passes along your current **Preferences > System > Cycles Render Devices** settings (CUDA / OptiX / HIP / Metal / oneAPI and the enabled devices), so the background render uses the same GPU even if you haven't saved your preferences.
+- A Cycles scene only uses the GPU if its **Device** is set to *GPU Compute*. Use the **Device** override to force GPU per job. The pre-render check warns you if a Cycles job would run on the CPU while a GPU is available.
+- The render log (`rendercue.log` in Blender's temp folder) records which backend and devices were used.
+
 ## Support
 
 If you find this tool useful, consider supporting its development.
