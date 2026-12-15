@@ -10,11 +10,11 @@ import bpy
 import logging
 import os
 import json
-from .core import StateManager
-from .constants import PAUSE_SIGNAL_FILENAME
+from . import storage
 from .properties import get_available_renderers
 from . import ui_helpers
 from . import paths
+from . import checks
 from . import version_compat
 
 class RENDERCUE_OT_add_job(bpy.types.Operator):
@@ -145,8 +145,9 @@ class RENDERCUE_OT_populate_all(bpy.types.Operator):
         
         count = 0
         for scene in bpy.data.scenes:
-            # Exclude existing scenes and scenes without cameras
-            if scene not in existing_scenes and scene.camera:
+            # Exclude existing scenes and 3D scenes without a camera
+            if scene not in existing_scenes and (
+                    scene.camera or not checks.scene_needs_camera(scene)):
                 job = settings.jobs.add()
                 job.scene = scene
                 count += 1
@@ -154,7 +155,7 @@ class RENDERCUE_OT_populate_all(bpy.types.Operator):
         if count > 0:
             self.report({'INFO'}, f"Added {count} scenes to queue")
         else:
-            self.report({'WARNING'}, "No new scenes with cameras found")
+            self.report({'WARNING'}, "No new renderable scenes found (3D scenes need a camera)")
             
         return {'FINISHED'}
 
@@ -454,8 +455,12 @@ class RENDERCUE_OT_save_preset(bpy.types.Operator):
         if not self.filepath.endswith(".json"):
             self.filepath += ".json"
             
-        StateManager.save_state(context, self.filepath)
-        self.report({'INFO'}, f"Preset saved: {self.filepath}")
+        try:
+            storage.save_to_file(context, self.filepath)
+        except OSError as e:
+            self.report({'ERROR'}, f"Could not save queue: {e}")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Queue saved: {self.filepath}")
         return {'FINISHED'}
 
 class RENDERCUE_OT_load_preset(bpy.types.Operator):
@@ -474,12 +479,13 @@ class RENDERCUE_OT_load_preset(bpy.types.Operator):
         
     def execute(self, context):
         """Execute the operator."""
-        if StateManager.load_state(context, self.filepath):
-            self.report({'INFO'}, "Preset loaded successfully")
-            return {'FINISHED'}
-        else:
-            self.report({'ERROR'}, "Failed to load preset")
+        try:
+            count = storage.load_from_file(context, self.filepath)
+        except (OSError, ValueError) as e:
+            self.report({'ERROR'}, f"Could not load queue: {e}")
             return {'CANCELLED'}
+        self.report({'INFO'}, f"Loaded {count} job(s)")
+        return {'FINISHED'}
 
 class RENDERCUE_OT_quick_preset(bpy.types.Operator):
     """Apply a quick quality preset to all jobs."""
@@ -576,77 +582,39 @@ class RENDERCUE_OT_switch_to_job_scene(bpy.types.Operator):
         return {'FINISHED'}
 
 class RENDERCUE_OT_stop_render(bpy.types.Operator):
-    """Stop the current render process and clear all progress."""
+    """Stop rendering. Finished frames are kept; with Overwrite off a new run resumes."""
     bl_idname = "rendercue.stop_render"
-    bl_label = "Stop & Clear Progress"
-    bl_description = "Stop rendering and clear all progress. Jobs will restart from beginning. Use PAUSE if you want to resume later."
-    
+    bl_label = "Stop"
+    bl_description = ("Stop rendering. Frames already written are kept; turn off Overwrite in "
+                      "Output Properties to continue where it stopped on the next run")
+
     def execute(self, context):
-        """Execute the operator."""
+        context.window_manager.rendercue.stop_requested = True
+        self.report({'INFO'}, "Stopping render...")
+        return {'FINISHED'}
+
+
+class RENDERCUE_OT_open_job_log(bpy.types.Operator):
+    """Open the log of a job's last render."""
+    bl_idname = "rendercue.open_job_log"
+    bl_label = "Open Log"
+    bl_description = "Open the log file of this job's last render"
+
+    index: bpy.props.IntProperty(default=-1)
+
+    def execute(self, context):
         settings = context.window_manager.rendercue
-        
-        # Signal stop to background worker
-        settings.stop_requested = True
-        
-        # Reset ONLY visual queue state (preserve completion data for summary)
-        for job in settings.jobs:
-            job.render_status = 'PENDING'
-            # Do NOT clear completed_frames or total_frames
-            # (needed for summary banner and notifications)
-        
-        # Reset current render pointer
-        settings.current_job_index = 0
-        
-        # Clear Preview State
-        settings.has_preview_image = False
-        
-        # Clear UI Collection
-        try:
-            from . import ui
-            if "main" in ui.preview_collections:
-                pcoll = ui.preview_collections["main"]
-                pcoll.clear()
-        except Exception as e:
-            logging.getLogger("RenderCue").warning(f"Error clearing preview: {e}")
-        
-        self.report({'INFO'}, "Stopping render... (Progress will be cleared on next render)")
+        idx = self.index if self.index >= 0 else settings.active_job_index
+        if not (0 <= idx < len(settings.jobs)) or not settings.jobs[idx].log_path:
+            self.report({'WARNING'}, "This job has no log yet")
+            return {'CANCELLED'}
+        path = settings.jobs[idx].log_path
+        if not os.path.exists(path):
+            self.report({'WARNING'}, f"Log not found: {path}")
+            return {'CANCELLED'}
+        bpy.ops.wm.path_open(filepath=path)
         return {'FINISHED'}
 
-class RENDERCUE_OT_pause_render(bpy.types.Operator):
-    """Pause the current render process."""
-    bl_idname = "rendercue.pause_render"
-    bl_label = "Pause Render"
-    bl_description = "Pause the current render process"
-    
-    def execute(self, context):
-        """Execute the operator."""
-        context.window_manager.rendercue.is_paused = True
-        # Create pause signal file
-        pause_file = os.path.join(bpy.app.tempdir, PAUSE_SIGNAL_FILENAME)
-        try:
-            with open(pause_file, 'w') as f:
-                f.write("PAUSE")
-        except OSError:
-            pass
-        return {'FINISHED'}
-
-class RENDERCUE_OT_resume_render(bpy.types.Operator):
-    """Resume the current render process."""
-    bl_idname = "rendercue.resume_render"
-    bl_label = "Resume Render"
-    bl_description = "Resume the current render process"
-    
-    def execute(self, context):
-        """Execute the operator."""
-        context.window_manager.rendercue.is_paused = False
-        # Remove pause signal file
-        pause_file = os.path.join(bpy.app.tempdir, PAUSE_SIGNAL_FILENAME)
-        if os.path.exists(pause_file):
-            try:
-                os.remove(pause_file)
-            except OSError:
-                pass
-        return {'FINISHED'}
 
 class RENDERCUE_OT_browse_path(bpy.types.Operator):
     """Browse for a directory path."""
@@ -904,8 +872,8 @@ class RENDERCUE_OT_load_data(bpy.types.Operator):
     bl_description = "Load saved RenderCue data from this blend file"
     def execute(self, context):
         """Execute the operator."""
-        StateManager.load_queue_from_text(context)
-        self.report({'INFO'}, "RenderCue data loaded")
+        count = storage.load_from_blend(context)
+        self.report({'INFO'}, f"Loaded {count} job(s) saved in this file")
         return {'FINISHED'}
 
 classes = (
@@ -924,8 +892,7 @@ classes = (
     RENDERCUE_OT_quick_preset,
     RENDERCUE_OT_switch_to_job_scene,
     RENDERCUE_OT_stop_render,
-    RENDERCUE_OT_pause_render,
-    RENDERCUE_OT_resume_render,
+    RENDERCUE_OT_open_job_log,
     RENDERCUE_OT_browse_path,
     RENDERCUE_OT_load_data,
     RENDERCUE_OT_show_summary_popup,

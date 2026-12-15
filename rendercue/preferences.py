@@ -1,5 +1,5 @@
 import bpy
-from .core import StateManager
+from . import storage
 from . import version_compat
 
 class RenderCuePreferences(bpy.types.AddonPreferences):
@@ -19,17 +19,11 @@ class RenderCuePreferences(bpy.types.AddonPreferences):
         default=True
     )
 
-    renumber_frame_step_output: bpy.props.BoolProperty(
-        name="Auto-Renumber Frame Step Output",
-        description="Automatically renumber output files sequentially when using Frame Step > 1 (for video editor compatibility)",
-        default=False
-    )
-
     def update_auto_save(self, context):
         if self.auto_save_queue:
-            StateManager.register_handlers()
+            storage.register_handlers()
         else:
-            StateManager.unregister_handlers()
+            storage.unregister_handlers()
 
     auto_save_queue: bpy.props.BoolProperty(
         name="Auto-Save Queue State",
@@ -74,7 +68,6 @@ class RenderCuePreferences(bpy.types.AddonPreferences):
         layout.separator()
         layout.label(text="General:")
         layout.prop(self, "auto_save_queue")
-        layout.prop(self, "renumber_frame_step_output")
         
         # Notifications
         layout.separator()

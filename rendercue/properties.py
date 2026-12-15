@@ -180,6 +180,22 @@ def get_available_renderers(self, context):
 
 class RenderCueJob(bpy.types.PropertyGroup):
     """Property group defining a single render job."""
+    enabled: bpy.props.BoolProperty(
+        name="Render",
+        default=True,
+        description="Include this job when rendering the queue"
+    )
+    status_reason: bpy.props.StringProperty(
+        name="Result",
+        description="Why the job failed, or what was skipped",
+        options={'SKIP_SAVE'}
+    )
+    log_path: bpy.props.StringProperty(
+        name="Log",
+        subtype='FILE_PATH',
+        description="Log file of the job's last render",
+        options={'SKIP_SAVE'}
+    )
     scene: bpy.props.PointerProperty(
         type=bpy.types.Scene,
         name="Scene",

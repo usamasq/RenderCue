@@ -20,6 +20,7 @@ from .constants import (
 from . import ui_helpers
 from . import version_compat
 from . import paths
+from . import checks
 
 preview_collections = {}
 
@@ -32,7 +33,7 @@ class RENDER_UL_render_cue_jobs(bpy.types.UIList):
             return
 
         # Check if job is valid (has camera)
-        has_camera = item.scene.camera is not None
+        has_camera = item.scene.camera is not None or not checks.scene_needs_camera(item.scene)
         has_camera_override = item.override_camera and item.camera is not None
         is_valid = has_camera or has_camera_override
 
@@ -54,7 +55,10 @@ class RENDER_UL_render_cue_jobs(bpy.types.UIList):
         elif item.render_status == 'COMPLETED':
             row.active = False  # Muted for completed
             
-        # 1. Status Icon
+        # 0. Enabled checkbox, 1. Status Icon
+        row.prop(item, "enabled", text="")
+        if not item.enabled:
+            row.active = False
         row.label(text="", icon=version_compat.get_icon(status_icon))
         
         # 2. Scene Name (with "no camera" suffix if invalid)
@@ -219,11 +223,6 @@ class RenderCuePanelMixin:
         controls = box.row(align=True)
         controls.scale_y = 1.5
         
-        if settings.is_paused:
-            controls.operator("rendercue.resume_render", icon=version_compat.get_icon('PLAY'), text="Resume")
-        else:
-            controls.operator("rendercue.pause_render", icon=version_compat.get_icon('PAUSE'), text="Pause")
-        
         controls.operator("rendercue.stop_render", icon=version_compat.get_icon('CANCEL'), text="Stop")
     
     def draw_queue_preview(self, layout, settings, context):
@@ -313,6 +312,21 @@ class RenderCuePanelMixin:
         col.separator()
         col.menu("RENDERCUE_MT_job_context_menu", icon=version_compat.get_icon('DOWNARROW_HLT'), text="")
         
+        # Result of the selected job's last render: reason and log
+        if 0 <= settings.active_job_index < len(settings.jobs):
+            active = settings.jobs[settings.active_job_index]
+            if active.status_reason or active.log_path:
+                res = layout.row(align=True)
+                res.alert = active.render_status == 'FAILED'
+                res.label(
+                    text=active.status_reason or "Last render finished",
+                    icon=version_compat.get_icon(
+                        'ERROR' if active.render_status == 'FAILED' else 'INFO'),
+                )
+                if active.log_path:
+                    res.operator("rendercue.open_job_log", text="Log",
+                                 icon=version_compat.get_icon('TEXT')).index = settings.active_job_index
+
         if not settings.jobs:
             # Helper message for empty state
             row = layout.row()

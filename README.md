@@ -25,10 +25,11 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.2 LTS through 5
   - **Quality**: Override Samples and Cycles-specific settings (Denoising, Device, Time Limit, Persistent Data).
 - **Context Menus**: Right-click any job to duplicate, remove, or jump to its scene.
 - **Smart Validation**: Inline warnings alert you to potential issues (e.g., missing cameras) before you render.
-- **Pause & Resume**: Pause renders at any time. **New:** You can now even close Blender and resume your render queue later from where it left off.
+- **Keeps going on failure**: If a job fails, the queue moves on to the next one. The job shows the reason, and **Log** opens that job's full render log.
+- **Resume**: Stop at any time. With **Overwrite** off in Output Properties, running the queue again skips frames that are already rendered.
 - **Presets System**: Save your entire queue configuration to a JSON file to load later, or share between files.
 - **Notifications**:
-  - **Desktop Toasts**: Native Windows notifications when jobs complete.
+  - **Desktop Notifications**: Native notifications on Windows, macOS and Linux when the queue finishes.
   - **Webhooks**: Send completion reports to your Discord or Slack channels.
 - **Detailed Summary**: View a comprehensive report of render times, successful frames, and errors upon completion.
 
@@ -93,8 +94,7 @@ Each job starts from the saved .blend file, so overrides from one job never carr
 
 - Jobs whose output format is **FFmpeg Video** (set in the scene or via the Format override) are rendered as a single animation into one file, e.g. `Scene_0001-0250.mp4`.
 - Container, codec and quality come from the scene's **Output Properties > Encoding** panel. FFmpeg is built into Blender, so no external executable is needed.
-- Pause takes effect between frames. Cancelling a video job leaves an incomplete file.
-- "Renumber frame step output" does not apply to video jobs.
+- Stopping during a video job leaves an incomplete file.
 
 ### GPU Rendering
 

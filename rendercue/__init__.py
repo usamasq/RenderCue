@@ -45,14 +45,16 @@ def register():
         try:
             prefs = bpy.context.preferences.addons[__package__].preferences
             if prefs.auto_save_queue:
-                from .core import StateManager
-                StateManager.register_handlers()
+                from . import storage
+                storage.register_handlers()
         except (AttributeError, KeyError):
             pass
             
     bpy.app.timers.register(register_handlers_delayed, first_interval=0.1)
 
 def unregister():
+    from . import storage
+    storage.unregister_handlers()
     preferences.unregister()
     render.unregister()
     ui.unregister()

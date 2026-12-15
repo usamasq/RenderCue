@@ -20,7 +20,7 @@ jobs:
           # Zip the CONTENTS of the rendercue folder (flat structure)
           # This places blender_manifest.toml at the root of the zip
           cd rendercue
-          zip -r ../RenderCue-${{ github.ref_name }}.zip .
+          zip -r ../RenderCue-${{ github.ref_name }}.zip . -x "*__pycache__*" "*.pyc"
 
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v1

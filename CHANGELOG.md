@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
+
+### Changed
+
+- **One Blender process per job**: Each job runs in its own background Blender that opens the saved file and uses Blender's own Render Animation. A crash or error in one job no longer stops the queue, and jobs can never affect each other.
+- **Failures are explained**: A failed job shows the reason (for example a missing scene, an override that could not be applied, or "Blender exited with code X" with the last error line). **Log** opens that job's full log. Each render keeps its specs, status files and logs in a run folder in the extension's user directory.
+- **Content-aware checks**: Scenes that only use the Video Sequencer or a compositor without a Render Layers node no longer need a camera. Rendering part of a range or with a frame step warns when the scene has unbaked simulations.
+- **Jobs can be turned off** with a checkbox in the list instead of being removed.
+- The queue is stored with a schema version. Older queues still load, and a queue saved by a newer RenderCue is refused instead of being misread.
+- Compositor checks use the Blender 5.3 compositor effects API, so no deprecated API is called.
+
+### Removed
+
+- **Pause / Resume**: Use Stop, and with Overwrite off, render again to continue where it stopped.
+- The "Renumber frame step output" preference.
+
+### Developer
+
+- Automated tests (`tests/`) run the add-on and real renders on Blender 4.2 and the latest Blender through the `bpy` package, in CI on every push.
+- Release zips no longer include `__pycache__`.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

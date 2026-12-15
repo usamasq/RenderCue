@@ -1,0 +1,184 @@
+"""
+Add-on level tests: the queue in the UI -> specs, checks, storage, paths.
+
+The add-on is registered inside the test process (bpy module); rendering
+still goes through the real runner and worker processes.
+"""
+
+import json
+import os
+
+import bpy
+import pytest
+
+from conftest import run_queue
+import rendercue
+from rendercue import checks, jobs, paths, runner, storage
+
+
+@pytest.fixture
+def addon(project):
+    rendercue.register()
+    yield bpy.context.window_manager.rendercue
+    rendercue.unregister()
+
+
+def _add(settings, scene, **props):
+    job = settings.jobs.add()
+    job.scene = scene
+    for key, value in props.items():
+        setattr(job, key, value)
+    return job
+
+
+def _errors(context):
+    return [i.message for i in checks.check_queue(context) if i.level == checks.ERROR]
+
+
+# --- Specs: UI queue -> worker contract ------------------------------------------------
+
+def test_specs_from_ui_queue_render_end_to_end(project, addon):
+    a = project.scene("A", output="//out/a_####", frames=(1, 2))
+    b = project.scene("B", frames=(1, 2))          # default /tmp/ -> next to blend
+    project.save()
+    _add(addon, a, override_resolution=True, resolution_scale=50)
+    _add(addon, b, enabled=False)                   # disabled jobs are not rendered
+    specs = jobs.build_job_specs(bpy.context)
+    assert [s["scene"] for s in specs] == ["A"]
+    assert {"path": "render.resolution_percentage", "value": 50} in specs[0]["overrides"]
+    results = run_queue(project, specs)
+    assert results[0]["state"] == runner.DONE, results[0]["reason"]
+    assert project.files("out") == ["a_0001.png", "a_0002.png"]
+
+
+def test_engine_override_comes_first(project, addon):
+    scene = project.scene("A", output="//o/a_####", engine='BLENDER_WORKBENCH')
+    project.save()
+    _add(addon, scene, override_samples=True, samples=7,
+         override_engine=True, render_engine='CYCLES', override_denoising=True, use_denoising=False)
+    ops = jobs.build_job_specs(bpy.context)[0]["overrides"]
+    assert ops[0] == {"path": "render.engine", "value": "CYCLES"}
+    assert {"op": "samples", "value": 7} in ops
+    assert {"path": "cycles.use_denoising", "value": False} in ops
+
+
+# --- Checks ---------------------------------------------------------------------------
+
+def test_camera_required_only_for_3d_scenes(project, addon):
+    shot = project.scene("Shot")
+    edit = project.scene("Edit", camera=False)
+    seq = edit.sequence_editor_create()
+    (seq.strips if hasattr(seq, "strips") else seq.sequences).new_scene("s", shot, 1, 1)
+    nocam = project.scene("NoCam", camera=False)
+    project.save()
+    assert checks.scene_needs_camera(edit) is False
+    assert checks.scene_needs_camera(nocam) is True
+    _add(addon, edit)
+    _add(addon, nocam)
+    errors = _errors(bpy.context)
+    assert any("NoCam" in e and "camera" in e for e in errors)
+    assert not any("Edit" in e for e in errors)
+
+
+def test_camera_override_satisfies_camera_check(project, addon):
+    """Regression: a camera-less scene with a Camera override was rejected."""
+    scene = project.scene("NoCam", camera=False)
+    scene.collection.objects.link(project.camera)
+    project.save()
+    _add(addon, scene, override_camera=True, camera=project.camera)
+    assert not any("camera" in e.lower() for e in _errors(bpy.context))
+
+
+def test_output_collision_is_an_error(project, addon):
+    a = project.scene("A", output="//shared/f_####")
+    b = project.scene("B", output="//shared/f_####")
+    project.save()
+    _add(addon, a)
+    _add(addon, b)
+    assert any("both write to" in e for e in _errors(bpy.context))
+
+
+def test_unbaked_simulation_warns_when_starting_mid_range(project, addon):
+    scene = project.scene("Sim", frames=(1, 50))
+    mesh = bpy.data.objects.new("Cloth", bpy.data.meshes.new("m"))
+    scene.collection.objects.link(mesh)
+    mesh.modifiers.new("Cloth", 'CLOTH')
+    project.save()
+    _add(addon, scene)
+    assert not [i for i in checks.check_queue(bpy.context) if "simulation" in i.message]
+    _add(addon, scene, override_frame_range=True, frame_start=20, frame_end=30)
+    warnings = [i for i in checks.check_queue(bpy.context) if "simulation" in i.message]
+    assert warnings and warnings[0].level == checks.WARNING and "Cloth" in warnings[0].message
+
+
+def test_unsaved_file_is_an_error(project, addon):
+    _add(addon, project.scene("A"))
+    assert any("Save" in e for e in _errors(bpy.context))
+
+
+# --- Storage ---------------------------------------------------------------------------
+
+def test_queue_round_trip_through_blend(project, addon):
+    a = project.scene("A", frames=(1, 100))
+    project.save()
+    _add(addon, a, override_frame_range=True, frame_start=10, frame_end=20,
+         override_camera=True, camera=project.camera, enabled=False)
+    addon.output_location = 'CUSTOM'
+    addon.global_output_path = "//custom/"
+    storage.save_to_blend(bpy.context)
+    addon.jobs.clear()
+    addon.output_location = 'SCENE'
+    assert storage.load_from_blend(bpy.context) == 1
+    job = addon.jobs[0]
+    assert (job.scene, job.frame_start, job.frame_end) == (a, 10, 20)
+    assert job.override_frame_range and job.camera == project.camera and not job.enabled
+    assert addon.output_location == 'CUSTOM' and addon.global_output_path == "//custom/"
+
+
+def test_empty_queue_removes_stored_copy(project, addon):
+    _add(addon, project.scene("A"))
+    storage.save_to_blend(bpy.context)
+    addon.jobs.clear()
+    storage.save_to_blend(bpy.context)
+    assert not storage.has_saved_queue()
+
+
+def test_reads_rendercue_1x_queue_files(project, addon, workdir):
+    project.scene("Shot", frames=(1, 100))
+    v1 = {"global_output_path": "//old/", "output_location": "BLEND",
+          "jobs": [{"scene_name": "Shot", "override_frame_range": True,
+                    "frame_start": 5, "frame_end": 9, "override_samples": True, "samples": 32}]}
+    path = os.path.join(workdir, "v1.json")
+    with open(path, "w") as f:
+        json.dump(v1, f)
+    assert storage.load_from_file(bpy.context, path) == 1
+    job = addon.jobs[0]
+    assert job.scene.name == "Shot" and (job.frame_start, job.frame_end) == (5, 9)
+    assert job.override_samples and job.samples == 32 and job.enabled
+
+
+def test_rejects_queue_from_newer_version(project, addon, workdir):
+    path = os.path.join(workdir, "future.json")
+    with open(path, "w") as f:
+        json.dump({"schema": 99, "jobs": []}, f)
+    with pytest.raises(ValueError):
+        storage.load_from_file(bpy.context, path)
+
+
+# --- Paths -----------------------------------------------------------------------------
+
+def test_scene_names_are_safe_folder_names(project, addon):
+    scene = project.scene("Odd/Name:1")
+    project.save()
+    _add(addon, scene)
+    out_dir = paths.job_output_dirs(addon)[0][1]
+    assert out_dir.endswith(os.path.join("project_RenderCue", "Odd_Name_1"))
+
+
+def test_blend_folder_and_tmp_outputs_are_treated_as_unset(project):
+    project.save()
+    for value in ("//", "/tmp/", ""):
+        scene = project.scene(f"S{len(value)}", output=value)
+        assert not paths.scene_output_usable(scene), value
+    assert paths.scene_output_usable(project.scene("Good", output="//renders/x_####"))
+    assert not paths.is_temp_dir(os.path.join(project.root, "temp"))  # user folder named temp

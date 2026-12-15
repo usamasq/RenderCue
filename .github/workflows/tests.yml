@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.11"
+            bpy: "4.2.0"   # minimum supported Blender (LTS)
+          - python: "3.13"
+            bpy: ""        # latest Blender
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install bpy and pytest
+        run: |
+          pip install pytest "bpy${{ matrix.bpy && format('=={0}', matrix.bpy) || '' }}"
+      - name: Run tests
+        run: python -m pytest tests -q

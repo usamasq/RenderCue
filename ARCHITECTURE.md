@@ -1,60 +1,58 @@
 # RenderCue Architecture
 
-This document provides a high-level overview of the RenderCue codebase to help new contributors understand how the addon is structured.
+This document gives new contributors an overview of how the add-on is built.
 
-## 📂 Module Overview
+## Design in one paragraph
 
-The addon is organized into the following modules within the `rendercue/` package:
+The queue lives in the open Blender session. When you press Render, RenderCue turns each enabled job into a plain JSON **job spec**. A **runner** then starts **one background Blender process per job**. Each process opens the saved .blend, applies the job's overrides, and calls Blender's own *Render Animation*, so video, Overwrite/skip-existing, File Output nodes and simulations behave exactly as they do in Blender. The worker writes a status file that the UI reads once a second. A job that fails is marked FAILED with a reason and a log, and the queue moves on to the next job.
 
-| Module              | Responsibility                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `__init__.py`       | Entry point. Handles registration/unregistration of all other modules.                                                               |
-| `core.py`           | **The Brain**. Contains the `BackgroundWorker` class (runs renders), `StateManager` (saves/loads queue), and logging infrastructure. |
-| `properties.py`     | **Data Models**. Defines Blender `PropertyGroup` classes (`RenderCueJob`, `RenderCueSettings`) that store all addon data.            |
-| `operators.py`      | **Actions**. Defines `bpy.types.Operator` classes for user interactions (Add Scene, Render, etc.).                                   |
-| `ui.py`             | **Interface**. Defines `bpy.types.Panel` classes and the drawing logic for the UI.                                                   |
-| `ui_helpers.py`     | **UI Utilities**. Reusable functions for drawing common UI elements (icons, headers).                                                |
-| `render.py`         | **Execution**. Manages the modal operator that monitors the background process and updates the UI.                                   |
-| `notifications.py`  | **Feedback**. Handles desktop notifications (toast messages) and webhooks.                                                           |
-| `version_compat.py` | **Compatibility**. Abstraction layer for API differences between Blender 4.2 and 5.x (formats, media types, Cycles devices). |
-| `paths.py` | **Output Paths**. Single resolver for where each job writes (Scene Output / Next to Blend / Custom / per-job override), plus collision and permission checks. |
-| `constants.py` | **Configuration**. Centralized file for constants, filenames, and default values. |
-| `preferences.py` | **Settings**. Defines the addon preferences panel. |
+## Module overview
 
-## 🧩 Key Concepts
+| Module | Needs `bpy`? | Responsibility |
+| --- | --- | --- |
+| `jobs.py` | yes | Turns queue items into JSON job specs (`build_job_specs`). Owns the override table and the order overrides are applied in (engine first). |
+| `worker.py` | runs inside Blender | Standalone script, run as `blender -b file.blend --python worker.py -- job.json status.json`. Applies GPU settings and overrides, renders, and writes the status file. A failed override fails the job. |
+| `runner.py` | no | `QueueRun`: runs the specs one process at a time, writes `job-NN.json`, `job-NN.log` and `run.json` into the run folder, maps crashes to FAILED with the last error line, and supports cancel. |
+| `checks.py` | yes | Pre-render checks returning `Issue(level, job, message)`. They read the scene's content: VSE and compositor-only scenes need no camera, and unbaked simulations produce a warning. Validate Queue, the render dialog and the inline list warnings all use these checks. |
+| `paths.py` | partly | The single output resolver (Scene Output / Next to Blend / Custom / per-job override), plus collision and permission checks. |
+| `storage.py` | yes | Saves the queue as JSON in the hidden text block `.rendercue_data` and in preset files, with a schema version (`SCHEMA = 2`). Reads 1.x files and refuses newer ones. |
+| `render.py` | yes | The modal operator: builds specs, starts a `QueueRun`, mirrors its state into the UI properties, and shows the summary and notifications at the end. |
+| `properties.py` | yes | `RenderCueJob` / `RenderCueSettings` property groups, registered on the WindowManager. |
+| `operators.py`, `ui.py`, `ui_helpers.py` | yes | User actions and panels. |
+| `version_compat.py` | yes | Differences between Blender 4.2 and 5.x (media types, format lists, Cycles devices, engines). The worker imports it as a plain module. |
+| `notifications.py` | no | Desktop notifications (Windows, macOS, Linux) and webhooks. |
+| `preferences.py`, `constants.py`, `__init__.py` | yes | Preferences, UI constants and registration. |
 
-### 1. The Render Queue
+## Run folder
 
-The queue is a `CollectionProperty` of `RenderCueJob` items in `RenderCueSettings`, registered on the **WindowManager** so it is shared across scenes. WindowManager properties are not saved by Blender, so `StateManager` stores the queue as JSON in a hidden text block (`.rendercue_data`) on save and restores it on load (the *Auto-Save Queue* preference, on by default).
+Every render creates `<extension user dir>/runs/<timestamp>_<blend>/` containing:
 
-### 2. Background Rendering
+- `job-NN.json`: the spec handed to the worker
+- `job-NN.status.json`: written by the worker (state, reason, frames done/skipped, timings)
+- `job-NN.log`: the worker's full output; *Open Log* in the job list opens it
+- `run.json`: a summary of the whole run
 
-RenderCue does **not** block the Blender UI while rendering.
+Job states: `PENDING`, `RUNNING`, `DONE`, `DONE_WITH_SKIPS` (existing frames kept because Overwrite is off), `FAILED`, `CANCELLED`.
 
-1. When you click "Render", `core.BackgroundWorker` is initialized.
-2. It launches a **new, headless Blender instance** as a subprocess.
-3. This subprocess loads the same .blend file and executes the render job.
-4. The main Blender instance monitors progress by reading a `status.json` file written by the subprocess.
+## Rules
 
-### 3. State Persistence
+- **Isolation:** a job never changes the open scene and never sees another job's overrides, because each job runs in its own process that starts from the saved file.
+- **Fail loudly:** an override that cannot be applied, a missing scene, a video with no file, or skipped frames with Overwrite on all mark the job FAILED with a reason.
+- **Version differences** go in `version_compat.py`. The code supports Blender 4.2 LTS up to the latest release.
+- **Specs are plain data.** The worker and runner don't know about the UI, so new job types (bake, script) and other runners (a farm) can be added later without changing them.
 
-To ensure the background process knows what to render, the current queue state is serialized to a JSON file (`rendercue_manifest.json`) before the subprocess starts. The subprocess reads this manifest to execute jobs.
+## Extension points
 
-### 4. Version Compatibility
+- **A new override:** add the property to `RenderCueJob`, an entry in `jobs._OVERRIDES` (or `_CYCLES_OVERRIDES`), and the UI control. Generic overrides use `{"path": "render.x", "value": v}`. Anything else needs a named handler in `worker.apply_override`.
+- **A new job type:** give the spec a new `type` and dispatch on it in `worker.py`.
 
-We support Blender 4.2 through 5.0+.
+## Tests
 
-- **Do not** use version-specific API calls directly in logic code.
-- **Do** use `version_compat.py` helpers (e.g., `get_available_engines()`, `get_icon()`).
+`tests/` runs the add-on and the worker against the `bpy` package from PyPI. No Blender install is needed:
 
-## 🛠️ Extension Points
+```bash
+pip install bpy pytest
+python -m pytest tests
+```
 
-- **Adding a new Override**:
-
-  1. Add the property to `RenderCueJob` in `properties.py`.
-  2. Add the UI control in `ui.py` (inside `draw_main_ui`).
-  3. Handle the override logic in `core.py` (inside `BackgroundWorker.run`), and to the manifest in `StateManager.save_state`.
-
-- **Adding a new Notification Channel**:
-  1. Modify `notifications.py` to add the new method.
-  2. Add configuration options in `preferences.py`.
+CI (`.github/workflows/tests.yml`) runs the suite on Blender 4.2 (Python 3.11) and on the latest Blender (Python 3.13). Tests render tiny Cycles CPU scenes in `tests/.work/`.
