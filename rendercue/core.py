@@ -1035,7 +1035,8 @@ class BackgroundWorker:
                 ok, actual, err = version_compat.set_image_format(scene, job[JOB_RENDER_FORMAT])
                 if not ok:
                     self.logger.warning(f"{scene_name}: {err}")
-                    self.log_status(f"{scene_name}: {err}", error=err)
+                    # Not an error: the UI stops the whole queue on errors
+                    self.log_status(f"{scene_name}: {err}")
                 
             if job[JOB_OVERRIDE_SAMPLES]:
                 if scene.render.engine == 'CYCLES':
