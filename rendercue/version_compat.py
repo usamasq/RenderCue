@@ -279,3 +279,19 @@ def apply_cycles_devices(context, data):
                 enabled.append(dev.name)
 
     return (device_type, enabled)
+
+
+def get_file_format_items():
+    """All output file formats this Blender supports, as EnumProperty items.
+
+    Read from Blender itself so new formats (AVIF, WebP) appear and removed
+    ones (AVI) disappear automatically. Index 0 is PNG (the default).
+    """
+    prop = bpy.types.ImageFormatSettings.bl_rna.properties['file_format']
+    try:
+        source = prop.enum_items_static
+    except AttributeError:
+        source = prop.enum_items
+    items = [(i.identifier, i.name, i.description) for i in source]
+    items.sort(key=lambda it: it[0] != 'PNG')
+    return [(ident, name, desc, n) for n, (ident, name, desc) in enumerate(items)]

@@ -164,6 +164,16 @@ def update_override_denoising(self, context):
                 except AttributeError:
                     pass
 
+_FORMAT_ITEMS = []  # keep a reference: Blender requires it for dynamic enums
+
+
+def get_file_format_items(self, context):
+    """File formats offered by the running Blender (images and video)."""
+    if not _FORMAT_ITEMS:
+        _FORMAT_ITEMS.extend(version_compat.get_file_format_items())
+    return _FORMAT_ITEMS
+
+
 def get_available_renderers(self, context):
     """Dynamically enumerate all available render engines using robust detection."""
     return version_compat.get_available_engines()
@@ -474,25 +484,7 @@ class RenderCueJob(bpy.types.PropertyGroup):
     )
     render_format: bpy.props.EnumProperty(
         name="Format",
-        items=[
-            ('PNG', "PNG", "Lossless image format"),
-            ('JPEG', "JPEG", "Compressed image format"),
-            ('BMP', "BMP", "Bitmap image format"),
-            ('IRIS', "Iris", "SGI Iris image format"),
-            ('JPEG2000', "JPEG 2000", "Advanced JPEG format"),
-            ('TARGA', "Targa", "Truevision Targa image format"),
-            ('TARGA_RAW', "Targa Raw", "Uncompressed Targa format"),
-            ('CINEON', "Cineon", "Cineon image format"),
-            ('DPX', "DPX", "Digital Moving-Picture Exchange"),
-            ('OPEN_EXR', "OpenEXR", "High dynamic range format"),
-            ('OPEN_EXR_MULTILAYER', "OpenEXR Multilayer", "Multilayer HDR format"),
-            ('HDR', "Radiance HDR", "High dynamic range format"),
-            ('TIFF', "TIFF", "Tagged Image File Format"),
-            ('AVI_JPEG', "AVI JPEG", "AVI video with JPEG compression"),
-            ('AVI_RAW', "AVI Raw", "Uncompressed AVI video"),
-            ('FFMPEG', "FFmpeg Video", "Video file format"),
-        ],
-        default='PNG',
+        items=get_file_format_items,
         description="File format for the rendered output",
         options={'SKIP_SAVE'}
     )
@@ -512,10 +504,11 @@ class RenderCueSettings(bpy.types.PropertyGroup):
     output_location: bpy.props.EnumProperty(
         name="Output Location",
         items=[
-            ('BLEND', "Same as Blend File", "Save renders in a subfolder next to the blend file"),
-            ('CUSTOM', "Custom Directory", "Save renders to a specific custom directory"),
+            ('SCENE', "Scene Output", "Use each scene's own output path from Output Properties (supports # padding and path templates). Scenes still on the default /tmp/ path render next to the blend file"),
+            ('BLEND', "Next to Blend File", "Save renders in a <BlendName>_RenderCue folder next to the blend file, one subfolder per scene"),
+            ('CUSTOM', "Custom Directory", "Save renders to a custom directory, one subfolder per scene"),
         ],
-        default='BLEND',
+        default='SCENE',
         description="Where to save the rendered files",
         options={'SKIP_SAVE'}
     )
@@ -598,6 +591,10 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         default=0,
         options={'SKIP_SAVE'}
     )
+
+    failed_frames_count: bpy.props.IntProperty(default=0, options={'SKIP_SAVE'})
+    skipped_frames_count: bpy.props.IntProperty(default=0, options={'SKIP_SAVE'})
+    average_frame_seconds: bpy.props.FloatProperty(default=0.0, options={'SKIP_SAVE'})
     
     total_frames_to_render: bpy.props.IntProperty(
         name="Total Frames",

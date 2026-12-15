@@ -14,6 +14,7 @@ from .core import StateManager
 from .constants import PAUSE_SIGNAL_FILENAME
 from .properties import get_available_renderers
 from . import ui_helpers
+from . import paths
 from . import version_compat
 
 class RENDERCUE_OT_add_job(bpy.types.Operator):
@@ -386,58 +387,33 @@ class RENDERCUE_OT_open_output_folder(bpy.types.Operator):
     def execute(self, context):
         """Execute the operator."""
         settings = context.window_manager.rendercue
-        
-        # Default to global path
-        target_path = bpy.path.abspath(settings.global_output_path)
-        
-        # Smart Behavior: If only one job, try to open its specific folder
-        if len(settings.jobs) == 1:
-            job = settings.jobs[0]
-            if job.scene:
-                # Replicate logic from core.py
-                if job.override_output and job.output_path:
-                    target_path = bpy.path.abspath(job.output_path)
-                else:
-                    # Standard structure: Base/SceneName
-                    if settings.output_location == 'CUSTOM':
-                        base = bpy.path.abspath(settings.global_output_path)
-                    else:
-                        # Match core.py logic: //BlendName_RenderCue
-                        blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
-                        if not blend_name:
-                            blend_name = "Untitled"
-                        base = bpy.path.abspath(f"//{blend_name}_RenderCue")
-                        
-                    target_path = os.path.join(base, job.scene.name)
-        
-        target_path = os.path.normpath(target_path)
-        
-        if not os.path.exists(target_path):
+
+        # Selected job's folder, else the folder that contains all outputs
+        target_path = None
+        if 0 <= settings.active_job_index < len(settings.jobs):
+            active = settings.jobs[settings.active_job_index]
+            for job, out_dir, _mode in paths.job_output_dirs(settings):
+                if job == active:
+                    target_path = out_dir
+                    break
+        if not target_path:
+            target_path = paths.common_output_dir(settings)
+
+        # Walk up to the nearest folder that exists (nothing rendered yet)
+        probe = target_path
+        while probe and not os.path.isdir(probe):
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                probe = None
+                break
+            probe = parent
+        if not probe:
             self.report({'WARNING'}, f"Directory does not exist: {target_path}")
-            
-            # Fallback 1: Try the base path (parent of the scene folder)
-            # This handles cases where the scene folder wasn't created but the parent was
-            if settings.output_location == 'CUSTOM':
-                base_fallback = bpy.path.abspath(settings.global_output_path)
-            else:
-                # Re-calculate base for BLEND mode
-                blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0] or "Untitled"
-                base_fallback = bpy.path.abspath(f"//{blend_name}_RenderCue")
-
-            if os.path.exists(base_fallback) and base_fallback != target_path:
-                 bpy.ops.wm.path_open(filepath=base_fallback)
-                 return {'FINISHED'}
-                 
-            # Fallback 2: Try the legacy/simple path (//SceneName) just in case
-            # This helps if the user is seeing "folder named after scene" in the root
-            legacy_path = os.path.join(os.path.dirname(bpy.data.filepath) if bpy.data.filepath else "", job.scene.name if job.scene else "")
-            if os.path.exists(legacy_path):
-                bpy.ops.wm.path_open(filepath=legacy_path)
-                return {'FINISHED'}
-
             return {'CANCELLED'}
-            
-        bpy.ops.wm.path_open(filepath=target_path)
+        if probe != target_path:
+            self.report({'INFO'}, f"Not rendered yet, opening {probe}")
+
+        bpy.ops.wm.path_open(filepath=probe)
         return {'FINISHED'}
 
 class RENDERCUE_OT_validate_queue(bpy.types.Operator):
@@ -448,99 +424,14 @@ class RENDERCUE_OT_validate_queue(bpy.types.Operator):
     
     def execute(self, context):
         """Execute the operator."""
-        settings = context.window_manager.rendercue
-        errors = []
-        
-        # Check File Status
-        if not bpy.data.filepath:
-            errors.append("Blender file has not been saved. Please save first.")
-        elif bpy.data.is_dirty:
-            self.report({'WARNING'}, "File has unsaved changes. Background render uses saved file.")
-
-        # Check Output Path
-        if not settings.global_output_path:
-            errors.append("Global Output Path is empty")
-        else:
-            path = bpy.path.abspath(settings.global_output_path)
-            if not os.path.exists(path):
-                try:
-                    os.makedirs(path)
-                except OSError:
-                    errors.append(f"Cannot create output directory: {path}")
-        
-        # Check Jobs
-        if not settings.jobs:
-            errors.append("Queue is empty")
-            
-        for i, job in enumerate(settings.jobs):
-            if not job.scene:
-                errors.append(f"Job {i+1}: No scene assigned")
-            elif not job.scene.camera:
-                errors.append(f"Job {i+1} ({job.scene.name}): No active camera")
-            
-            # Validate Overrides
-            if job.override_camera:
-                if not job.camera:
-                    errors.append(f"Job {i+1}: Camera override enabled but no camera selected")
-                elif job.camera.name not in bpy.data.objects: # Should be handled by PointerProperty but good to check
-                     errors.append(f"Job {i+1}: Overridden camera '{job.camera.name}' not found")
-            
-            if job.override_frame_step:
-                if job.frame_step < 1:
-                    errors.append(f"Job {i+1}: Frame step must be at least 1")
-                elif job.frame_step > (job.frame_end - job.frame_start + 1):
-                     errors.append(f"Job {i+1}: Frame step ({job.frame_step}) is larger than frame range")
-
-            if job.override_device and job.device == 'GPU':
-                # Basic check if GPU is available (this is a rough check)
-                try:
-                    preferences = context.preferences.addons['cycles'].preferences
-                    has_devices = False
-                    for device_type in preferences.get_device_types(context):
-                        preferences.get_devices_for_type(device_type[0])
-                        if preferences.devices:
-                             has_devices = True
-                             break
-                    if not has_devices:
-                         errors.append(f"Job {i+1}: GPU override selected but no GPU devices found")
-                except:
-                    pass # Ignore if we can't check preferences
-
-            # Validate Render Engine Availability
-            if job.override_engine:
-                available_engines = [e[0] for e in get_available_renderers(None, context)]
-                if job.render_engine not in available_engines:
-                    errors.append(f"Job {i+1}: Render engine '{job.render_engine}' is not available (addon disabled or removed)")
-
-            # Validate Camera Linkage
-            if job.override_camera and job.camera and job.scene:
-                if job.camera.name not in job.scene.objects:
-                    errors.append(f"Job {i+1}: Camera '{job.camera.name}' is not linked to scene '{job.scene.name}'")
-
-            # Validate View Layer
-            if job.override_view_layer and job.view_layer and job.scene:
-                if job.view_layer not in [vl.name for vl in job.scene.view_layers]:
-                    errors.append(f"Job {i+1}: View layer '{job.view_layer}' not found in scene '{job.scene.name}'")
-
-            for note in ui_helpers.get_job_render_notes(context, job, i + 1):
-                self.report({'WARNING'}, note)
-
-            # Warn about extreme resolutions
-            if job.override_resolution:
-                res_x = job.scene.render.resolution_x if job.scene else 1920
-                res_y = job.scene.render.resolution_y if job.scene else 1080
-                final_x = int(res_x * job.resolution_scale / 100)
-                final_y = int(res_y * job.resolution_scale / 100)
-                
-                if final_x > 8192 or final_y > 8192:
-                    errors.append(f"Job {i+1}: Resolution {final_x}x{final_y} exceeds 8K (may cause GPU memory errors)")
-                
+        warnings, errors = ui_helpers.validate_queue_for_render(context)
+        for warn in warnings:
+            self.report({'WARNING'}, warn)
         if errors:
-            self.report({'ERROR'}, f"Validation Failed: {len(errors)} errors found")
             for err in errors:
                 self.report({'ERROR'}, err)
+            self.report({'ERROR'}, f"Validation Failed: {len(errors)} errors found")
             return {'CANCELLED'}
-            
         self.report({'INFO'}, "Queue validated. Ready to render.")
         return {'FINISHED'}
 

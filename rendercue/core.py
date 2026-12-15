@@ -37,9 +37,12 @@ from .constants import (
     STATUS_FINISHED_FRAMES, STATUS_TOTAL_FRAMES, STATUS_LAST_FRAME,
     STATUS_JOB_STATUSES, STATUS_JOB_PROGRESS, STATUS_JOB_TIMINGS,
     DEFAULT_ETR, PAUSE_SIGNAL_FILENAME, PREVIEW_FILENAME_PREFIX,
-    DEBUG_LOG_FILENAME, STATUS_PAUSED_DURATION
+    DEBUG_LOG_FILENAME, STATUS_PAUSED_DURATION,
+    STATUS_FAILED_FRAMES, STATUS_SKIPPED_FRAMES,
+    STATUS_LAST_FRAME_SECONDS, STATUS_AVG_FRAME_SECONDS
 )
 from . import version_compat
+from . import paths
 
 # --- Logging ---
 
@@ -461,9 +464,13 @@ from bpy.app.handlers import persistent
 @persistent
 def _save_pre_handler(dummy):
     """Handler called before saving the blend file."""
-    # Only save if there are jobs
     if bpy.context.window_manager.rendercue.jobs:
         StateManager.save_queue_to_text(bpy.context)
+    else:
+        # Queue was emptied: drop the stored copy so it isn't restored on load
+        text = bpy.data.texts.get(".rendercue_data")
+        if text:
+            bpy.data.texts.remove(text)
 
 @persistent
 def _load_post_handler(dummy):
@@ -620,6 +627,11 @@ class BackgroundWorker:
         self.job_timings = []
         self.logger = None
         self.rendering_movie = False
+        self.failed_frames = 0
+        self.skipped_frames = 0
+        self.skipped_seconds = 0.0
+        self.frame_started_at = 0.0
+        self.last_frame_seconds = 0.0
         self.gpu_backend = None
         self.gpu_devices = []
         
@@ -674,7 +686,11 @@ class BackgroundWorker:
             STATUS_PAUSED_DURATION: self.total_paused_duration,
             STATUS_JOB_STATUSES: self.job_statuses,
             STATUS_JOB_PROGRESS: self.job_progress,
-            STATUS_JOB_TIMINGS: self.job_timings
+            STATUS_JOB_TIMINGS: self.job_timings,
+            STATUS_FAILED_FRAMES: self.failed_frames,
+            STATUS_SKIPPED_FRAMES: self.skipped_frames,
+            STATUS_LAST_FRAME_SECONDS: round(self.last_frame_seconds, 2),
+            STATUS_AVG_FRAME_SECONDS: round(self.average_frame_seconds(), 2),
         }
         try:
             with open(self.status_path, 'w') as f:
@@ -719,12 +735,25 @@ class BackgroundWorker:
                 if idx < len(self.job_progress):
                     self.job_progress[idx]['total'] = job_frames
 
-    def on_render_post(self, scene, depsgraph=None):
+    def on_render_pre(self, scene, depsgraph=None):
+        """Handler called before each frame render: start the frame timer."""
+        self.frame_started_at = time.time()
+
+    def average_frame_seconds(self):
+        """Average render time of frames actually rendered (not skipped/paused)."""
+        rendered = self.finished_frames_count - self.skipped_frames
+        if rendered <= 0:
+            return 0.0
+        active = time.time() - self.start_time - self.total_paused_duration - self.skipped_seconds
+        return max(0.0, active) / rendered
+
+    def on_render_post(self, scene, depsgraph=None, skipped=False):
         """Handler called after each frame render to update progress and save preview.
 
         Args:
             scene (bpy.types.Scene): The scene that was rendered.
             depsgraph (bpy.types.Depsgraph, optional): Dependency graph.
+            skipped (bool): The frame already existed and was not rendered.
         """
 
         self.finished_frames_count += 1
@@ -732,13 +761,19 @@ class BackgroundWorker:
         # Update job progress
         if self.current_job_index < len(self.job_progress):
             self.job_progress[self.current_job_index]['done'] += 1
+
+        if skipped:
+            self.log_status(f"Skipped existing frame {scene.frame_current} of {scene.name}")
+            return
+
+        if self.frame_started_at:
+            self.last_frame_seconds = time.time() - self.frame_started_at
         
-        # Calculate ETR
-        elapsed = time.time() - self.start_time
+        # Calculate ETR from frames actually rendered
         etr = DEFAULT_ETR
+        avg_time_per_frame = self.average_frame_seconds()
         
-        if self.finished_frames_count > 0 and self.total_frames_to_render > 0:
-            avg_time_per_frame = elapsed / self.finished_frames_count
+        if avg_time_per_frame > 0 and self.total_frames_to_render > 0:
             remaining_frames = self.total_frames_to_render - self.finished_frames_count
             remaining_seconds = avg_time_per_frame * remaining_frames
             
@@ -869,6 +904,17 @@ class BackgroundWorker:
         if self.rendering_movie:
             self.check_pause()
 
+    def reload_blend(self):
+        """Re-open the .blend from disk and re-attach the render handlers."""
+        try:
+            bpy.ops.wm.open_mainfile(filepath=bpy.data.filepath, load_ui=False)
+        except Exception as e:
+            self.logger.warning(f"Could not reload blend file between jobs: {e}")
+        for handlers, func in ((bpy.app.handlers.render_pre, self.on_render_pre),
+                               (bpy.app.handlers.render_post, self.on_render_post)):
+            if func not in handlers:
+                handlers.append(func)
+
     def apply_gpu_settings(self):
         """Use the UI session's Cycles GPU settings in this background process.
 
@@ -913,6 +959,7 @@ class BackgroundWorker:
         # Actually, with frame-by-frame, we can just call on_render_post manually or keep it.
         # But we need to be careful about when it's called. 
         # render(write_still=True) triggers handlers.
+        bpy.app.handlers.render_pre.append(self.on_render_pre)
         bpy.app.handlers.render_post.append(self.on_render_post)
         
         global_output = self.manifest.get(MANIFEST_GLOBAL_OUTPUT, "//")
@@ -926,6 +973,12 @@ class BackgroundWorker:
         for i, job in enumerate(self.jobs):
             self.current_job_index = i
             scene_name = job[JOB_SCENE_NAME]
+
+            # Start every job from the saved file, so overrides and output
+            # paths from an earlier job never leak into the next one (and
+            # memory from the previous scene is released).
+            if i > 0:
+                self.reload_blend()
             
             if scene_name not in bpy.data.scenes:
                 self.log_status(f"Scene {scene_name} not found", error=True)
@@ -953,31 +1006,12 @@ class BackgroundWorker:
                 frame_start = job[JOB_FRAME_START]
                 frame_end = job[JOB_FRAME_END]
                 
-            # Output Path Logic
-            if job[JOB_OVERRIDE_OUTPUT] and job.get(JOB_OUTPUT_PATH):
-                # Job Override takes precedence
-                output_dir = job[JOB_OUTPUT_PATH]
-            else:
-                # Determine Base Path
-                if output_location == 'CUSTOM':
-                    base_path = global_output
-                else:
-                    # Use Blend File Name + Suffix
-                    if not blend_name:
-                        blend_name = "Untitled"
-                    base_path = f"//{blend_name}_RenderCue"
-                    
-                if base_path.startswith("//"):
-                    base_path = bpy.path.abspath(base_path)
-                    
-                # Always Separate Folders
-                folder_name = scene_name
-                
-                # Handle Duplicates
-                if scene_usage_count[scene_name] > 1:
-                    folder_name = f"{scene_name}_Job{i+1}"
-                
-                output_dir = os.path.join(base_path, folder_name)
+            # Output Path Logic (shared with the UI, see paths.py)
+            output_dir, output_pattern, output_mode = paths.resolve_job_output(
+                self.manifest, job, scene,
+                job_number=i + 1,
+                duplicate=scene_usage_count[scene_name] > 1)
+            self.logger.info(f"{scene_name}: output ({output_mode}) {output_pattern}")
 
             os.makedirs(output_dir, exist_ok=True)
             
@@ -1093,7 +1127,7 @@ class BackgroundWorker:
 
             # Render Loop
             if version_compat.scene_is_movie_output(scene):
-                self.render_movie_job(i, scene, scene_name, output_dir,
+                self.render_movie_job(i, scene, scene_name, output_dir, output_pattern,
                                       frame_start, frame_end, frame_step)
             else:
                 current_frame = frame_start
@@ -1104,11 +1138,21 @@ class BackgroundWorker:
                     # Set Frame
                     scene.frame_set(current_frame)
                 
-                    # Construct Filename
-                    # Standard naming: SceneName_0001...
-                    file_name = f"{scene_name}_{current_frame:04d}"
-                
-                    full_path = os.path.join(output_dir, file_name)
+                    # Resolve this frame's file ('#' padding, extension and
+                    # Blender 5 path templates) the same way Render Animation does
+                    scene.render.filepath = output_pattern
+                    full_path = scene.render.frame_path(frame=current_frame)
+
+                    # Honour Output Properties > Overwrite: skip existing frames
+                    if not scene.render.use_overwrite and os.path.exists(full_path):
+                        self.logger.info(f"Skipping existing frame {current_frame}: {full_path}")
+                        self.skipped_frames += 1
+                        scene.frame_current = current_frame
+                        self.on_render_post(scene, skipped=True)
+                        current_frame += frame_step
+                        continue
+
+                    os.makedirs(os.path.dirname(full_path), exist_ok=True)
                     scene.render.filepath = full_path
                 
                     # Render Frame
@@ -1120,6 +1164,7 @@ class BackgroundWorker:
                     
                     except Exception as e:
                         msg = f"Error rendering {scene_name} frame {current_frame}: {str(e)}"
+                        self.failed_frames += 1
                         self.logger.error(msg)
                         self.log_status(msg, error=str(e))
                         self.job_statuses[i] = 'FAILED'
@@ -1133,11 +1178,12 @@ class BackgroundWorker:
             
             # Renumber Output if enabled
             if (self.manifest.get(MANIFEST_RENUMBER_OUTPUT, False) and frame_step > 1
+                    and output_mode != 'SCENE'
                     and not version_compat.scene_is_movie_output(scene)):
                 try:
                     # Construct pattern based on scene name
                     # We assume standard naming used in render loop: f"{scene_name}_{current_frame:04d}"
-                    pattern = f"{scene_name}_*"
+                    pattern = os.path.basename(output_pattern).rstrip("#") + "*"
                     
                     renumber_output_sequence(
                         output_dir, 
@@ -1150,14 +1196,15 @@ class BackgroundWorker:
                     self.logger.error(f"Renumbering failed: {e}")
 
         failed = self.job_statuses.count('FAILED')
+        skipped = f" ({self.skipped_frames} existing frames skipped)" if self.skipped_frames else ""
         if failed:
-            self.log_status(f"Finished with {failed} failed job(s). See log for details.",
+            self.log_status(f"Finished with {failed} failed job(s){skipped}. See log for details.",
                             finished=True, error=f"{failed} job(s) failed")
         else:
-            self.log_status("All Jobs Completed", finished=True)
+            self.log_status(f"All Jobs Completed{skipped}", finished=True)
         self.logger.info("Background Render Complete")
 
-    def render_movie_job(self, i, scene, scene_name, output_dir,
+    def render_movie_job(self, i, scene, scene_name, output_dir, output_pattern,
                          frame_start, frame_end, frame_step):
         """Render a job whose output is a video file (FFmpeg etc.).
 
@@ -1169,8 +1216,9 @@ class BackgroundWorker:
         scene.frame_step = frame_step
         # Blender appends the frame range and container extension,
         # e.g. "Scene_0001-0250.mp4"
-        scene.render.filepath = os.path.join(output_dir, f"{scene_name}_")
+        scene.render.filepath = output_pattern.rstrip("#")
         scene.render.use_file_extension = True
+        os.makedirs(output_dir, exist_ok=True)
 
         self.rendering_movie = True
         try:
@@ -1189,10 +1237,10 @@ class BackgroundWorker:
 
         # A video render that wrote nothing is a failure, not a success
         if self.job_statuses[i] != 'FAILED':
-            prefix = f"{scene_name}_"
+            prefix = os.path.basename(scene.render.filepath)
             try:
                 written = [f for f in os.listdir(output_dir)
-                           if f.startswith(prefix)
+                           if f.startswith(prefix) and os.path.splitext(f)[1]
                            and os.path.getsize(os.path.join(output_dir, f)) > 0]
             except OSError:
                 written = []

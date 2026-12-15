@@ -2,6 +2,7 @@
 import bpy
 import os
 from . import version_compat
+from . import paths
 
 # =============================================================================
 # OVERRIDE GROUPING & METADATA
@@ -426,17 +427,21 @@ def validate_queue_for_render(context):
     elif bpy.data.is_dirty:
         warnings.append("File has unsaved changes. It will be saved automatically.")
 
-    # Check Output Path
-    if not settings.global_output_path:
-        errors.append("Global Output Path is empty")
-    else:
-        path = bpy.path.abspath(settings.global_output_path)
-        if not os.path.exists(path):
-            try:
-                os.makedirs(path)
-            except OSError:
-                errors.append(f"Cannot create output directory: {path}")
+    # Check Output Paths (without creating folders as a side effect)
+    if settings.output_location == 'CUSTOM' and not settings.global_output_path:
+        errors.append("Custom output directory is empty")
+    checked = set()
+    for job, out_dir, mode in paths.job_output_dirs(settings):
+        if out_dir in checked:
+            continue
+        checked.add(out_dir)
+        dir_errors, dir_warnings = paths.check_output_dir(out_dir)
+        errors.extend(f"{job.scene.name}: {e}" for e in dir_errors)
+        warnings.extend(f"{job.scene.name}: {w}" for w in dir_warnings)
     
+    # Two jobs writing the same files would overwrite each other
+    errors.extend(paths.find_output_collisions(settings))
+
     # Check Jobs
     if not settings.jobs:
         errors.append("Queue is empty")
@@ -446,7 +451,8 @@ def validate_queue_for_render(context):
         
         if not job.scene:
             errors.append(f"Job {job_num}: No scene assigned")
-        elif not job.scene.camera:
+            continue
+        elif not job.scene.camera and not job.override_camera:
             errors.append(f"Job {job_num} ({job.scene.name}): No active camera")
         
         # Validate Overrides
@@ -462,19 +468,15 @@ def validate_queue_for_render(context):
             elif job.frame_step > (job.frame_end - job.frame_start + 1):
                  errors.append(f"Job {job_num}: Frame step ({job.frame_step}) is larger than frame range")
 
-        if job.override_device and job.device == 'GPU':
-            try:
-                preferences = context.preferences.addons['cycles'].preferences
-                has_devices = False
-                for device_type in preferences.get_device_types(context):
-                    preferences.get_devices_for_type(device_type[0])
-                    if preferences.devices:
-                         has_devices = True
-                         break
-                if not has_devices:
-                     errors.append(f"Job {job_num}: GPU override selected but no GPU devices found")
-            except:
-                pass 
+        # GPU availability is reported by get_job_render_notes() without
+        # touching the user's Cycles device preferences.
+
+        # Render engine still available (add-on engines can be disabled)
+        if job.override_engine:
+            from .properties import get_available_renderers
+            engines = {e[0] for e in get_available_renderers(None, context)}
+            if job.render_engine not in engines:
+                errors.append(f"Job {job_num}: Render engine '{job.render_engine}' is not available")
 
         # Validate Camera Linkage
         if job.override_camera and job.camera and job.scene:

@@ -19,6 +19,7 @@ from .constants import (
 )
 from . import ui_helpers
 from . import version_compat
+from . import paths
 
 preview_collections = {}
 
@@ -162,6 +163,19 @@ class RenderCuePanelMixin:
             col2b = row2.column(align=True)
             col2b.label(text="Progress:")
             col2b.label(text=f"{frames_pct:.0f}%")
+
+            # Per-frame stats: average time, failures, skipped existing frames
+            details = []
+            if settings.average_frame_seconds > 0:
+                details.append(f"{settings.average_frame_seconds:.1f}s / frame")
+            if settings.skipped_frames_count:
+                details.append(f"{settings.skipped_frames_count} skipped (existing)")
+            if settings.failed_frames_count:
+                details.append(f"{settings.failed_frames_count} failed")
+            if details:
+                row3 = stats_box.row()
+                row3.alert = settings.failed_frames_count > 0
+                row3.label(text="  |  ".join(details))
         
         # Status message
         box.separator(factor=0.5)
@@ -392,13 +406,18 @@ class RenderCuePanelMixin:
             preview_box = box.box()
             preview_box.scale_y = 0.8
             
-            row = preview_box.row()
-            row.alignment = 'LEFT'
-            
-            if settings.output_location == 'DEFAULT':
-                row.label(text="Path: // [Scene Name] /", icon=version_compat.get_icon('FILE_BLEND'))
-            else:
-                row.label(text="Path: [Custom] / [Scene Name] /", icon=version_compat.get_icon('FILE_FOLDER'))
+            preview_col = preview_box.column(align=True)
+            preview_col.label(text=paths.describe_output(settings),
+                              icon=version_compat.get_icon('FILE_FOLDER'))
+            # Show where the selected job will actually write
+            if 0 <= settings.active_job_index < len(settings.jobs):
+                active = settings.jobs[settings.active_job_index]
+                for job, out_dir, mode in paths.job_output_dirs(settings):
+                    if job == active:
+                        row = preview_col.row()
+                        row.enabled = False
+                        row.label(text=f"{job.scene.name}: {out_dir}", translate=False)
+                        break
         
         # Selected Job Settings (Overrides)
         if settings.jobs:

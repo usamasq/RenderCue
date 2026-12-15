@@ -34,7 +34,7 @@ class RenderCuePreferences(bpy.types.AddonPreferences):
     auto_save_queue: bpy.props.BoolProperty(
         name="Auto-Save Queue State",
         description="Automatically save and restore render queue when saving/loading .blend files",
-        default=False,
+        default=True,
         update=update_auto_save
     )
 

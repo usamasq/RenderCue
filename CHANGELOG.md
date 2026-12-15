@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-15
+
+### Added
+
+- **Scene Output mode (new default)**: Jobs render to each scene's own Output Properties path, with `#` padding and Blender 5 path templates. Scenes still on the default `/tmp/` path fall back to the folder next to the blend file.
+- **Resume / Skip Existing Frames**: With **Overwrite** turned off in Output Properties, frames that already exist are skipped.
+- **Render Stats**: The progress panel shows average seconds per frame, failed frames and skipped frames.
+- **Native Notifications on macOS and Linux** (Notification Center / `notify-send`), alongside the existing Windows toasts.
+- **Output Collision Check**: The queue check reports an error when two jobs would write the same files.
+- **Format list from Blender**: The Format override now lists exactly the formats your Blender supports (adds AVIF and WebP, drops the removed AVI formats).
+
+### Changed
+
+- **Queue Auto-Save is on by default**, so the queue is stored in the .blend file and restored when it is opened.
+- **Each job starts from the saved file**: The worker reloads the .blend between jobs, so overrides from one job never leak into the next job of the same scene.
+- **One output resolver** (`paths.py`) is shared by the worker, the path preview, the completion summary and Open Output Folder, so they always agree. Open Output Folder opens the selected job's folder.
+- **One validation function** is shared by Validate Queue and the render confirmation dialog.
+- Scene names with characters like `/` or `:` are made safe for folder and file names.
+
+### Fixed
+
+- A scene with no camera but a Camera override was rejected by the render check.
+- The output path preview always showed "[Custom]" and did not match the real folder.
+- Emptying the queue and saving brought the old queue back when the file was reopened.
+- Validation no longer creates output folders or changes Cycles device preferences as a side effect.
+- Output path overrides no longer accumulate between jobs of the same scene.
+
 ## [1.1.4] - 2026-12-15
 
 ### Fixed

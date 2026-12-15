@@ -7,7 +7,7 @@ This document provides a high-level overview of the RenderCue codebase to help n
 The addon is organized into the following modules within the `rendercue/` package:
 
 | Module              | Responsibility                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `__init__.py`       | Entry point. Handles registration/unregistration of all other modules.                                                               |
 | `core.py`           | **The Brain**. Contains the `BackgroundWorker` class (runs renders), `StateManager` (saves/loads queue), and logging infrastructure. |
 | `properties.py`     | **Data Models**. Defines Blender `PropertyGroup` classes (`RenderCueJob`, `RenderCueSettings`) that store all addon data.            |
@@ -16,9 +16,8 @@ The addon is organized into the following modules within the `rendercue/` packag
 | `ui_helpers.py`     | **UI Utilities**. Reusable functions for drawing common UI elements (icons, headers).                                                |
 | `render.py`         | **Execution**. Manages the modal operator that monitors the background process and updates the UI.                                   |
 | `notifications.py`  | **Feedback**. Handles desktop notifications (toast messages) and webhooks.                                                           |
-| `version_compat.py` | **Compatibility**. Abstraction layer for handling API differences between Blender 4.2 and 5.0+.                                      | \antml:parameter> |
-
-<parameter name="StartLine">19
+| `version_compat.py` | **Compatibility**. Abstraction layer for API differences between Blender 4.2 and 5.x (formats, media types, Cycles devices). |
+| `paths.py` | **Output Paths**. Single resolver for where each job writes (Scene Output / Next to Blend / Custom / per-job override), plus collision and permission checks. |
 | `constants.py` | **Configuration**. Centralized file for constants, filenames, and default values. |
 | `preferences.py` | **Settings**. Defines the addon preferences panel. |
 
@@ -26,7 +25,7 @@ The addon is organized into the following modules within the `rendercue/` packag
 
 ### 1. The Render Queue
 
-The queue is a `CollectionProperty` of `RenderCueJob` items, stored in the current scene's `RenderCueSettings`. This means the queue is saved with the .blend file.
+The queue is a `CollectionProperty` of `RenderCueJob` items in `RenderCueSettings`, registered on the **WindowManager** so it is shared across scenes. WindowManager properties are not saved by Blender, so `StateManager` stores the queue as JSON in a hidden text block (`.rendercue_data`) on save and restores it on load (the *Auto-Save Queue* preference, on by default).
 
 ### 2. Background Rendering
 
@@ -54,7 +53,7 @@ We support Blender 4.2 through 5.0+.
 
   1. Add the property to `RenderCueJob` in `properties.py`.
   2. Add the UI control in `ui.py` (inside `draw_main_ui`).
-  3. Handle the override logic in `core.py` (inside `BackgroundWorker.process_job`).
+  3. Handle the override logic in `core.py` (inside `BackgroundWorker.run`), and to the manifest in `StateManager.save_state`.
 
 - **Adding a new Notification Channel**:
   1. Modify `notifications.py` to add the new method.

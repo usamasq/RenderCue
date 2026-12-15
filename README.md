@@ -75,6 +75,20 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.2 LTS through 5
 
 ![Rendering](assets/Features3.jpg)
 
+### Where Renders Go
+
+Pick an **Output Location** in the Global Output section:
+
+- **Scene Output** (default): each scene renders to its own **Output Properties** path, exactly like Render Animation. `#` frame padding and Blender 5 path templates such as `{scene_name}` work. A scene still on Blender's default `/tmp/` path (or just `//`) falls back to *Next to Blend File*.
+- **Next to Blend File**: `//<BlendName>_RenderCue/<Scene>/<Scene>_####`
+- **Custom Directory**: `<Directory>/<Scene>/<Scene>_####`
+
+A job's **Output Path** override always wins. A scene queued more than once gets a `Job<N>` subfolder so its runs don't overwrite each other. The queue check reports an error when two jobs would write the same files.
+
+**Resuming a render**: turn off **Overwrite** in the scene's Output Properties, and frames that already exist are skipped. Re-running a half-finished queue then picks up where it stopped.
+
+Each job starts from the saved .blend file, so overrides from one job never carry over into the next.
+
 ### Video Output (FFmpeg)
 
 - Jobs whose output format is **FFmpeg Video** (set in the scene or via the Format override) are rendered as a single animation into one file, e.g. `Scene_0001-0250.mp4`.

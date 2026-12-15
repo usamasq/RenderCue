@@ -3,7 +3,8 @@ RenderCue Notifications Module
 
 This module handles user notifications via:
 - Blender Info Area (Console)
-- Native OS Toasts (Windows only)
+- Native OS notifications (Windows toast, macOS Notification Center,
+  Linux notify-send)
 - Webhooks (Discord/Slack)
 """
 
@@ -93,7 +94,10 @@ def show_notification(title, message):
     # Additionally, try to show native OS notification
     if sys.platform == 'win32':
         _show_windows_toast(title, message)
-    # TODO: Add macOS and Linux support (see GitHub issue)
+    elif sys.platform == 'darwin':
+        _show_macos_notification(title, message)
+    elif sys.platform.startswith('linux'):
+        _show_linux_notification(title, message)
 
 def _show_blender_notification(title, message):
     """Show notification in Blender's info area.
@@ -150,3 +154,24 @@ def _show_windows_toast(title, message):
 
 # Backward compatibility alias
 show_toast = show_notification
+
+
+def _show_macos_notification(title, message):
+    """Show a native macOS notification using AppleScript (osascript)."""
+    # Escape for an AppleScript string literal to prevent script injection
+    title = str(title).replace('\\', '\\\\').replace('"', '\\"')
+    message = str(message).replace('\\', '\\\\').replace('"', '\\"')
+    script = f'display notification "{message}" with title "{title}"'
+    try:
+        subprocess.Popen(['osascript', '-e', script])
+    except (OSError, ValueError) as e:
+        logging.getLogger("RenderCue").warning(f"Failed to show macOS notification: {e}")
+
+
+def _show_linux_notification(title, message):
+    """Show a native Linux notification using notify-send (libnotify)."""
+    try:
+        # '--' stops option parsing so text starting with '-' is shown as-is
+        subprocess.Popen(['notify-send', '--app-name=Blender', '--', str(title), str(message)])
+    except (OSError, ValueError) as e:
+        logging.getLogger("RenderCue").warning(f"Failed to show Linux notification: {e}")

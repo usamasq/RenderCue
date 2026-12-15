@@ -19,10 +19,12 @@ import sys
 import atexit
 from .core import StateManager, RenderCueLogger
 from .notifications import send_webhook, show_notification
+from . import paths
 from .constants import (
     MANIFEST_FILENAME, STATUS_FILENAME, PAUSE_SIGNAL_FILENAME,
     STATUS_MESSAGE, STATUS_ETR, STATUS_JOB_INDEX, STATUS_FINISHED_FRAMES,
     STATUS_TOTAL_FRAMES, STATUS_LAST_FRAME, STATUS_ERROR, STATUS_FINISHED,
+    STATUS_FAILED_FRAMES, STATUS_SKIPPED_FRAMES, STATUS_AVG_FRAME_SECONDS,
     STATUS_JOB_STATUSES, STATUS_JOB_PROGRESS, STATUS_JOB_TIMINGS,
     STATUS_TOTAL_JOBS, DEFAULT_PROGRESS_MESSAGE, DEFAULT_ETR,
     STATUS_PAUSED_DURATION
@@ -111,6 +113,9 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
                             if STATUS_TOTAL_FRAMES in status:
                                 settings.total_frames_to_render = status[STATUS_TOTAL_FRAMES]
                                 
+                            settings.failed_frames_count = status.get(STATUS_FAILED_FRAMES, 0)
+                            settings.skipped_frames_count = status.get(STATUS_SKIPPED_FRAMES, 0)
+                            settings.average_frame_seconds = status.get(STATUS_AVG_FRAME_SECONDS, 0.0)
                             if STATUS_ETR in status:
                                 settings.etr = status[STATUS_ETR]
                                 
@@ -206,6 +211,9 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
         
         # Reset global progress counters
         context.window_manager.rendercue.finished_frames_count = 0
+        context.window_manager.rendercue.failed_frames_count = 0
+        context.window_manager.rendercue.skipped_frames_count = 0
+        context.window_manager.rendercue.average_frame_seconds = 0.0
 
         # Reset Preview State
         context.window_manager.rendercue.has_preview_image = False
@@ -320,14 +328,7 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
             settings.summary_blend_file = os.path.basename(bpy.data.filepath) or "Untitled.blend"
             
             # Determine the actual output path used for this render
-            if settings.output_location == 'CUSTOM':
-                actual_output_path = bpy.path.abspath(settings.global_output_path)
-            else:
-                # BLEND mode: //BlendName_RenderCue
-                blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
-                if not blend_name:
-                    blend_name = "Untitled"
-                actual_output_path = bpy.path.abspath(f"//{blend_name}_RenderCue")
+            actual_output_path = paths.common_output_dir(settings)
 
             settings.summary_output_path = actual_output_path
             
