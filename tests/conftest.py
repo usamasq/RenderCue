@@ -124,3 +124,19 @@ def run_queue(project, specs, command=None):
             except OSError:
                 pass
     return jobs
+
+
+# bpy 4.2 can crash while Python shuts down, after every test has passed.
+# Exit straight after pytest has reported, keeping its exit status.
+_EXIT_STATUS = [0]
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _EXIT_STATUS[0] = int(exitstatus)
+
+
+def pytest_unconfigure(config):
+    import sys
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(_EXIT_STATUS[0])
