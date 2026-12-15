@@ -99,6 +99,8 @@ tests/
 
 **Key decisions**
 
+- **Jobs have a type** (`render` in 2.0; `bake`, `script` later) and the worker dispatches by type.
+- **Rendering uses Blender's Render Animation**, not a custom frame loop (see §5a).
 - **Job lifecycle:** `PENDING → RUNNING → DONE | DONE_WITH_SKIPS | FAILED(reason) | CANCELLED`. The worker writes it; the UI only displays it.
 - **Worker = standalone script with arguments after `--`.** No `sys.path` hack and no second import of the add-on. One process per job gives isolation, frees memory between jobs, and limits a crash to that job.
 - **Status and logs** live in a run folder: `<blend dir>/.rendercue/<run-id>/job-N.json`, `job-N.log`. They are readable after Blender restarts, which is the foundation for "close Blender while it renders" later.
@@ -106,12 +108,33 @@ tests/
 - **Compatibility policy:** Blender **4.2 LTS → latest**. Never hard-code enums Blender provides. CI on both ends.
 - **Extensions platform hygiene:** no `bl_info`, `bpy.app.online_access` for any network use, release zip without `__pycache__`, and nothing written outside the output folder and the run folder.
 
+## 5a. Pipelines: compositor, Grease Pencil, VSE, simulations, baking, future features
+
+RenderCue stays compatible with whatever Blender adds **because it runs Blender's own
+renderer** instead of re-implementing it. That rule needs a few foundation decisions,
+learned from 1.x:
+
+| Pipeline need | 1.x behaviour | 2.0 foundation |
+| --- | --- | --- |
+| **Render animation itself** | Own frame loop with `write_still`: broke video, needed custom filename, overwrite and skip logic | **The worker calls Blender's Render Animation** (`render(animation=True)`) over the job's range. Blender then handles video, `#` padding, path templates, Overwrite/Placeholders, File Output nodes, frame step and sequential evaluation itself. A per-frame loop is used only for frame lists and chunks (later). |
+| **Compositor** (incl. File Output nodes, multilayer EXR) | Worked, but File Output files are invisible to skip, collision and results | Works through Blender. Later: list File Output node paths in results and the collision check. |
+| **Video Sequencer / edit scenes** | Blocked as "No active camera"; skipped by Add All Scenes | **Checks are content-aware:** a camera is required only if the scene renders 3D. A sequencer with strips, or a compositor that doesn't use a Render Layers node, needs none. *(Verified: a camera-less VSE scene renders in Blender 5.3.)* |
+| **Grease Pencil, EEVEE, Workbench** | Work on desktops | They need a GPU context in background mode, so they work on desktops but not on headless Linux servers without EGL (seen in our tests). Document it; warn when the background process has no GPU context. |
+| **Simulation nodes, physics (cloth, fluid, rigid body), particles** | Frame-by-frame jumps; each job reloads the file, losing in-memory caches | Rendering as an animation evaluates frames in order. **Check:** warn when a job uses unbaked simulations or caches and doesn't start at the cache start (or uses chunks/frame step), because results would differ from the viewport. |
+| **Baking as a pipeline step** (sim/physics bakes, EEVEE light probes, Cycles texture bakes) | Not supported | **Jobs have a `type`** in the schema from day one. 2.0 ships only `render`; a `bake` job (and later `script`) plugs into the same worker, queue and results without a redesign. |
+| **New Blender settings and features** | Hard-coded enums and per-setting override code | Read options from Blender (as the format list now does). Generic data-path overrides (§7) reach any new setting without code. CI runs on the oldest LTS and the newest release, and a scheduled job tests the newest build to catch API changes early. |
+
+**Rule of thumb for new Blender features:** if it changes *what* Blender renders (new nodes,
+engines, Grease Pencil, compositor), RenderCue gets it for free. If it changes *how a render
+is started or where files go* (new output options, media types, bake systems), it needs a
+small, tested addition in `compat.py`, `paths.py` or a new job type, never in the UI first.
+
 ## 6. Milestones
 
 | Milestone | Delivers | Done when |
 | --- | --- | --- |
-| **M0 Safety net** | `tests/` harness with bpy; CI matrix (4.2 LTS, latest); tests for the behaviour already fixed (video, GPU snapshot, scene paths, skip existing, collisions, failure reporting) | CI green on both versions; every bug from §1 has a test |
-| **M1 Core rebuild** | `model.py`, `worker.py` (per-job process), `runner.py`, `checks.py`; queue continues past failures; run folder with status and logs; v1 migration | Headless end-to-end test: a 4-job queue with one deliberately failing job finishes the other 3 and reports the reason |
+| **M0 Safety net** | `tests/` harness with bpy; CI matrix (4.2 LTS, latest); tests for the behaviour already fixed (video, GPU snapshot, scene paths, skip existing, collisions, failure reporting) plus pipeline fixtures: compositor with File Output node, camera-less VSE scene, simulation-nodes scene, multilayer EXR | CI green on both versions; every bug from §1 has a test |
+| **M1 Core rebuild** | `model.py` (job `type` field), `worker.py` (per-job process, Render Animation), `runner.py`, `checks.py` (content-aware: VSE/compositor scenes, unbaked caches); queue continues past failures; run folder with status and logs; v1 migration | Headless end-to-end test: a 4-job queue with one deliberately failing job finishes the other 3 and reports the reason |
 | **M2 Minimal UI** | One panel, Render menu entry, 5 overrides, confirm dialog with issues, per-job results with Open folder / Open log, finish notification | A new user can queue and render 3 scenes in under a minute without reading docs (hallway test with 3 people) |
 | **M3 Release 2.0** | README rewritten around the one job to be done, migration notes, extension listing, replies to reviewers | Published; no "silent failure" reports for 4 weeks |
 
@@ -134,6 +157,7 @@ A feature enters the plan when **all** of these hold:
 | One job per camera / marker | model | Multi-camera users |
 | Scenes from other .blend files in one queue | model + worker | Linked-scene users |
 | Multi-GPU local runner (one process per GPU) | runner | Workstation users |
+| Bake jobs (simulation / physics / light probes / texture bake) before render jobs | job `type` + worker | Users with simulation or EEVEE probe scenes |
 | Pre/post-job hooks (publish, preview video, webhook) | runner | Studio pipelines |
 | Farm export (Flamenco / Deadline / AftrBurn) | JSON schema + worker | Pipeline TDs |
 
