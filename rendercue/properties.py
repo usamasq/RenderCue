@@ -1,114 +1,78 @@
 """
-RenderCue Properties Module
+RenderCue Properties - the queue (RenderCueJob items) and the add-on's state.
 
-This module defines the Blender PropertyGroups used to store addon data:
-- RenderCueJob: Represents a single render job in the queue.
-- RenderCueSettings: Global settings and runtime state for the addon.
+The settings live on the WindowManager, so the queue is shared by every scene.
+Blender doesn't save WindowManager data, so storage.py saves the queue into
+the .blend file itself. Everything marked SKIP_SAVE is runtime state.
 
-It also contains update callbacks for handling property changes and dynamic defaults.
+A job's override toggles start their value from the scene, and the quality
+settings (resolution, samples, denoising, frame step) from the job's render
+profile, so turning one on never changes what the job renders by itself.
 """
 
 import bpy
-import logging
+
 from . import version_compat
 
-def update_frame_range(self, context):
-    """Validate frame range to ensure start <= end."""
-    if self.frame_end < self.frame_start:
-        # If user moved start past end, push end
-        if self.frame_start > self.frame_end: 
-             self.frame_end = self.frame_start
-        # If user moved end before start, push start (but this callback is on both)
-        # It's tricky with one callback. Let's just enforce end >= start
-        if self.frame_end < self.frame_start:
-             self.frame_end = self.frame_start
-
-# ==================== UPDATE CALLBACKS FOR DYNAMIC DEFAULTS ====================
-
-def update_override_engine(self, context):
-    if self.override_engine:
-        if self.scene:
-            self.render_engine = self.scene.render.engine
-
-def update_override_view_layer(self, context):
-    if self.override_view_layer:
-        if self.scene and self.scene.view_layers:
-            # Default to the first one as we can't know the "active" one easily from here
-            self.view_layer = self.scene.view_layers[0].name
-
-def update_override_camera(self, context):
-    if self.override_camera:
-        if self.scene and self.scene.camera:
-            self.camera = self.scene.camera
-
-def _seed_from_profile(job, field, attr):
-    """A job edit starts from its profile's value, when the profile has one."""
-    from . import profiles
-    profile = profiles.get(profiles.job_profile_name(job))
-    if profile and field in profile:
-        setattr(job, attr, profile[field])
+_RUNTIME = {'SKIP_SAVE'}
 
 
-def update_override_frame_step(self, context):
-    if self.override_frame_step:
-        if self.scene:
-            self.frame_step = self.scene.frame_step
-        _seed_from_profile(self, "frame_step", "frame_step")
+# --- Starting values for overrides -------------------------------------------------------
 
-def update_override_transparent(self, context):
-    if self.override_transparent:
-        if self.scene:
-            self.film_transparent = self.scene.render.film_transparent
+def _scene_value(job, attr):
+    """What the scene uses now for a job setting (None if unknown)."""
+    scene = job.scene
+    render = scene.render
+    engine = job.render_engine if job.override_engine else render.engine
+    cycles = getattr(scene, "cycles", None)
+    values = {
+        "render_engine": lambda: render.engine,
+        "view_layer": lambda: scene.view_layers[0].name if scene.view_layers else "",
+        "camera": lambda: scene.camera,
+        "frame_step": lambda: scene.frame_step,
+        "film_transparent": lambda: render.film_transparent,
+        "use_compositor": lambda: render.use_compositing,
+        "frame_start": lambda: scene.frame_start,
+        "frame_end": lambda: scene.frame_end,
+        "resolution_scale": lambda: render.resolution_percentage,
+        "use_persistent_data": lambda: render.use_persistent_data,
+        "render_format": lambda: version_compat.get_image_format(scene),
+        "samples": lambda: (cycles.samples if engine == 'CYCLES'
+                            else version_compat.get_eevee_samples(scene)
+                            if version_compat.is_eevee_engine(engine) else None),
+        "use_denoising": lambda: cycles.use_denoising if engine == 'CYCLES' else None,
+        "device": lambda: cycles.device if engine == 'CYCLES' else None,
+        "time_limit": lambda: cycles.time_limit if engine == 'CYCLES' else None,
+    }
+    try:
+        return values[attr]()
+    except (AttributeError, KeyError, TypeError):
+        return None
 
-def update_override_compositor(self, context):
-    if self.override_compositor:
-        if self.scene:
-            self.use_compositor = self.scene.render.use_compositing
 
-def update_override_frame_range(self, context):
-    if self.override_frame_range:
-        if self.scene:
-            self.frame_start = self.scene.frame_start
-            self.frame_end = self.scene.frame_end
-
-def update_override_device(self, context):
-    if self.override_device:
-        if self.scene:
-            engine = self.scene.render.engine
-            if self.override_engine:
-                engine = self.render_engine
-                
-            if engine == 'CYCLES':
+def _seed(toggle, attrs, profile_field=None):
+    """Update callback: when `toggle` is turned on, start from the current value."""
+    def update(self, context):
+        if not getattr(self, toggle) or self.scene is None:
+            return
+        for attr in attrs:
+            value = _scene_value(self, attr)
+            if value is not None:
                 try:
-                    self.device = self.scene.cycles.device
-                except AttributeError:
-                    pass
+                    setattr(self, attr, value)
+                except (TypeError, ValueError):
+                    pass  # e.g. a scene format this Blender can't offer
+        if profile_field:
+            from . import profiles
+            profile = profiles.get(profiles.job_profile_name(self))
+            if profile and profile_field in profile:
+                setattr(self, attrs[0], profile[profile_field])
+    return update
 
-def update_override_time_limit(self, context):
-    if self.override_time_limit:
-        if self.scene:
-            engine = self.scene.render.engine
-            if self.override_engine:
-                engine = self.render_engine
-                
-            if engine == 'CYCLES':
-                try:
-                    self.time_limit = self.scene.cycles.time_limit
-                except AttributeError:
-                    pass
 
-def update_override_persistent_data(self, context):
-    if self.override_persistent_data:
-        if self.scene:
-            # This is a general render setting but often associated with Cycles performance
-            try:
-                self.use_persistent_data = self.scene.render.use_persistent_data
-            except AttributeError:
-                pass
-
-def update_override_output(self, context):
-    # Start from the folder the job writes to now (without the profile folder,
-    # which is added on top of any output path)
+def _update_output(self, context):
+    # Start from the folder the job writes to now (the profile folder is
+    # added on top of any output path, so leave it out here)
     if self.override_output and self.scene and not self.output_path:
         from . import paths
         try:
@@ -117,57 +81,11 @@ def update_override_output(self, context):
         except Exception:
             pass
 
-def update_override_resolution(self, context):
-    if self.override_resolution:
-        if self.scene:
-            self.resolution_scale = self.scene.render.resolution_percentage
-        _seed_from_profile(self, "resolution_percentage", "resolution_scale")
 
-def update_override_samples(self, context):
-    if self.override_samples:
-        if self.scene:
-            # Determine effective engine
-            engine = self.scene.render.engine
-            if self.override_engine:
-                engine = self.render_engine
-                
-            if engine == 'CYCLES':
-                self.samples = self.scene.cycles.samples
-            elif version_compat.is_eevee_engine(engine):
-                self.samples = version_compat.get_eevee_samples(self.scene)
-        _seed_from_profile(self, "samples", "samples")
+def _update_frame_range(self, context):
+    if self.frame_end < self.frame_start:
+        self.frame_end = self.frame_start
 
-def update_override_format(self, context):
-    if self.override_format:
-        if self.scene:
-            from . import version_compat
-            
-            # Get scene's current format
-            scene_format = version_compat.get_image_format(self.scene)
-            
-            # Try to set job format to match scene
-            try:
-                self.render_format = scene_format
-            except TypeError:
-                # Scene format not available in our enum (version compatibility issue)
-                # Default to PNG as safest option
-                self.render_format = 'PNG'
-                logging.getLogger("RenderCue").warning(f"Scene format '{scene_format}' not compatible in this Blender version, defaulting to PNG")
-
-def update_override_denoising(self, context):
-    if self.override_denoising:
-        if self.scene:
-            # Only relevant for Cycles usually, but check effective engine
-            engine = self.scene.render.engine
-            if self.override_engine:
-                engine = self.render_engine
-                
-            if engine == 'CYCLES':
-                try:
-                    self.use_denoising = self.scene.cycles.use_denoising
-                except AttributeError:
-                    pass
-        _seed_from_profile(self, "denoise", "use_denoising")
 
 _FORMAT_ITEMS = []  # keep a reference: Blender requires it for dynamic enums
 
@@ -180,550 +98,178 @@ def get_file_format_items(self, context):
 
 
 def get_available_renderers(self, context):
-    """Dynamically enumerate all available render engines using robust detection."""
     return version_compat.get_available_engines()
 
+
+def _toggle(name, description, update):
+    return bpy.props.BoolProperty(name=name, description=description, update=update,
+                                  options=_RUNTIME)
+
+
+# --- Job ---------------------------------------------------------------------------------
+
 class RenderCueJob(bpy.types.PropertyGroup):
-    """Property group defining a single render job."""
+    """One job in the queue: a scene, its render profile and its own settings."""
+
     enabled: bpy.props.BoolProperty(
-        name="Render",
-        default=True,
-        description="Include this job when rendering the queue"
-    )
-    status_reason: bpy.props.StringProperty(
-        name="Result",
-        description="Why the job failed, or what was skipped",
-        options={'SKIP_SAVE'}
-    )
-    log_path: bpy.props.StringProperty(
-        name="Log",
-        subtype='FILE_PATH',
-        description="Log file of the job's last render",
-        options={'SKIP_SAVE'}
-    )
+        name="Render", default=True, description="Include this job when rendering the queue")
     scene: bpy.props.PointerProperty(
-        type=bpy.types.Scene,
-        name="Scene",
-        description="The scene to be rendered in this job"
-    )
+        type=bpy.types.Scene, name="Scene", description="The scene to be rendered in this job")
     profile: bpy.props.StringProperty(
-        name="Profile",
-        default="Final",
-        description="Render profile: the job's quality settings",
-    )
-    
-    # Overrides
-    override_engine: bpy.props.BoolProperty(
-        name="Override Engine", 
-        default=False,
-        description="Use a specific render engine for this job",
-        update=update_override_engine,
-        options={'SKIP_SAVE'}
-    )
-    render_engine: bpy.props.EnumProperty(
-        name="Engine",
-        items=get_available_renderers,
-        description="Render Engine to use",
-        options={'SKIP_SAVE'}
-    )
-    
-    override_view_layer: bpy.props.BoolProperty(
-        name="Override View Layer", 
-        default=False,
-        description="Render only a specific view layer for this job",
-        update=update_override_view_layer,
-        options={'SKIP_SAVE'}
-    )
-    view_layer: bpy.props.StringProperty(
-        name="View Layer",
-        default="",
-        description="Name of the View Layer to render (leave empty for active)",
-        options={'SKIP_SAVE'}
-    )
+        name="Profile", default="Final", description="Render profile: the job's quality settings")
 
-    # ==================== UNIVERSAL OVERRIDES ====================
-    
-    # Camera Override
-    override_camera: bpy.props.BoolProperty(
-        name="Override Camera",
-        default=False,
-        description="Use a specific camera for this job",
-        update=update_override_camera,
-        options={'SKIP_SAVE'}
-    )
-    camera: bpy.props.PointerProperty(
-        type=bpy.types.Object,
-        name="Camera",
-        description="Camera object to use for rendering",
-        poll=lambda self, obj: obj.type == 'CAMERA' and (not self.scene or self.scene in obj.users_scene),
-        options={'SKIP_SAVE'}
-    )
-    
-    # Frame Step Override
-    override_frame_step: bpy.props.BoolProperty(
-        name="Override Frame Step",
-        default=False,
-        description="Render every Nth frame for this job",
-        update=update_override_frame_step,
-        options={'SKIP_SAVE'}
-    )
-    frame_step: bpy.props.IntProperty(
-        name="Step",
-        default=1,
-        min=1,
-        description="Number of frames to skip forward while rendering",
-        options={'SKIP_SAVE'}
-    )
-    
-    # Transparent Background Override
-    override_transparent: bpy.props.BoolProperty(
-        name="Override Transparency",
-        default=False,
-        description="Override transparent background setting",
-        update=update_override_transparent,
-        options={'SKIP_SAVE'}
-    )
-    film_transparent: bpy.props.BoolProperty(
-        name="Transparent",
-        default=False,
-        description="World background is transparent, for compositing over another background",
-        options={'SKIP_SAVE'}
-    )
+    # What to render
+    override_frame_range: _toggle("Frames", "Use a different frame range than the scene",
+                                  _seed("override_frame_range", ("frame_start", "frame_end")))
+    frame_start: bpy.props.IntProperty(name="Start Frame", default=1, min=0, options=_RUNTIME,
+                                       description="First frame to render", update=_update_frame_range)
+    frame_end: bpy.props.IntProperty(name="End Frame", default=250, min=0, options=_RUNTIME,
+                                     description="Last frame to render", update=_update_frame_range)
+    override_camera: _toggle("Camera", "Use a different camera than the scene's",
+                             _seed("override_camera", ("camera",)))
+    camera: bpy.props.PointerProperty(type=bpy.types.Object, name="Camera", options=_RUNTIME,
+                                      description="Camera to render with",
+                                      poll=lambda self, obj: obj.type == 'CAMERA')
+    override_output: _toggle("Output", "Save this job somewhere else", _update_output)
+    output_path: bpy.props.StringProperty(name="Output Path", default="//", options=_RUNTIME,
+                                          description="Folder for this job's files")
 
-    # Compositor Override
-    override_compositor: bpy.props.BoolProperty(
-        name="Override Compositor",
-        default=False,
-        description="Enable/disable compositor for this job",
-        update=update_override_compositor,
-        options={'SKIP_SAVE'}
-    )
-    use_compositor: bpy.props.BoolProperty(
-        name="Use Compositor",
-        default=True,
-        description="Enable/disable compositor nodes during rendering",
-        options={'SKIP_SAVE'}
-    )
+    # Quality: edits on top of the job's render profile
+    override_resolution: _toggle("Resolution %", "Use a different resolution % for this job",
+                                 _seed("override_resolution", ("resolution_scale",),
+                                       "resolution_percentage"))
+    resolution_scale: bpy.props.IntProperty(name="Scale %", default=100, min=1, soft_max=200,
+                                            max=10000, options=_RUNTIME,
+                                            description="Resolution scale (100 = full size)")
+    override_samples: _toggle("Samples", "Use a different sample count for this job",
+                              _seed("override_samples", ("samples",), "samples"))
+    samples: bpy.props.IntProperty(name="Samples", default=128, min=1, soft_max=4096,
+                                   options=_RUNTIME, description="Render samples")
+    override_denoising: _toggle("Denoise", "Turn denoising on or off for this job (Cycles)",
+                                _seed("override_denoising", ("use_denoising",), "denoise"))
+    use_denoising: bpy.props.BoolProperty(name="Denoising", default=True, options=_RUNTIME,
+                                          description="Denoise the rendered image")
+    override_frame_step: _toggle("Frame Step", "Render every Nth frame for this job",
+                                 _seed("override_frame_step", ("frame_step",), "frame_step"))
+    frame_step: bpy.props.IntProperty(name="Step", default=1, min=1, options=_RUNTIME,
+                                      description="Render every Nth frame")
 
-    override_frame_range: bpy.props.BoolProperty(
-        name="Override Frame Range", 
-        default=False,
-        description="Use a custom frame range for this job",
-        update=update_override_frame_range,
-        options={'SKIP_SAVE'}
-    )
-    frame_start: bpy.props.IntProperty(
-        name="Start Frame", 
-        default=1,
-        min=0,
-        soft_min=1,
-        description="First frame to render",
-        update=update_frame_range,
-        options={'SKIP_SAVE'}
-    )
-    frame_end: bpy.props.IntProperty(
-        name="End Frame", 
-        default=250,
-        min=0,
-        soft_min=1,
-        description="Last frame to render",
-        update=update_frame_range,
-        options={'SKIP_SAVE'}
-    )
-    
-    override_output: bpy.props.BoolProperty(
-        name="Override Output", 
-        default=False,
-        description="Save output to a custom location for this job",
-        update=update_override_output,
-        options={'SKIP_SAVE'}
-    )
-    output_path: bpy.props.StringProperty(
-        name="Output Path", 
-        # subtype='DIR_PATH', # Removed to prevent red highlight
-        default="//",
-        description="Custom output directory for this job",
-        options={'SKIP_SAVE'}
-    )
-    
-    override_resolution: bpy.props.BoolProperty(
-        name="Override Resolution", 
-        default=False,
-        description="Use a custom resolution scale for this job",
-        update=update_override_resolution,
-        options={'SKIP_SAVE'}
-    )
-    resolution_scale: bpy.props.IntProperty(
-        name="Scale %", 
-        default=100, 
-        min=1, 
-        soft_max=200,
-        max=10000,
-        description="Resolution scale (100 = full size, 50 = half size)",
-        options={'SKIP_SAVE'}
-    )
-    
-    override_samples: bpy.props.BoolProperty(
-        name="Override Samples", 
-        default=False,
-        description="Use a custom sample count for this job",
-        update=update_override_samples,
-        options={'SKIP_SAVE'}
-    )
-    samples: bpy.props.IntProperty(
-        name="Samples", 
-        default=128, 
-        min=1,
-        soft_max=4096,
-        description="Render samples (higher = better quality but slower)",
-        options={'SKIP_SAVE'}
-    )
-    
-    # ==================== CYCLES-ONLY OVERRIDES ====================
-    
-    # Denoising Override
-    override_denoising: bpy.props.BoolProperty(
-        name="Override Denoising",
-        default=False,
-        description="Enable/disable denoising (Cycles only)",
-        update=update_override_denoising,
-        options={'SKIP_SAVE'}
-    )
-    use_denoising: bpy.props.BoolProperty(
-        name="Denoising",
-        default=True,
-        description="Denoise the rendered image (may blur fine details)",
-        options={'SKIP_SAVE'}
-    )
-    
-    # Device Override
-    override_device: bpy.props.BoolProperty(
-        name="Override Device",
-        default=False,
-        description="Choose CPU or GPU rendering (Cycles only)",
-        update=update_override_device,
-        options={'SKIP_SAVE'}
-    )
-    device: bpy.props.EnumProperty(
-        name="Device",
-        items=[
-            ('CPU', "CPU", "Render on CPU"),
-            ('GPU', "GPU", "Render on GPU"),
-        ],
-        default='GPU',
-        description="Device to use for rendering",
-        options={'SKIP_SAVE'}
-    )
-    
-    # Time Limit Override
-    override_time_limit: bpy.props.BoolProperty(
-        name="Override Time Limit",
-        default=False,
-        description="Set maximum render time per frame (Cycles only)",
-        update=update_override_time_limit,
-        options={'SKIP_SAVE'}
-    )
-    time_limit: bpy.props.FloatProperty(
-        name="Time Limit",
-        default=0.0,
-        min=0.0,
-        soft_max=3600.0,
-        description="Time limit in seconds (0 = unlimited)",
-        options={'SKIP_SAVE'}
-    )
-    
-    # Persistent Data Override
-    override_persistent_data: bpy.props.BoolProperty(
-        name="Override Persistent Data",
-        default=False,
-        description="Keep scene data in memory between frames (Cycles only)",
-        update=update_override_persistent_data,
-        options={'SKIP_SAVE'}
-    )
-    use_persistent_data: bpy.props.BoolProperty(
-        name="Persistent Data",
-        default=False,
-        description="Keep scene data in memory (faster, but may cause issues with changing topology)",
-        options={'SKIP_SAVE'}
-    )
-    
+    # More (less common scene settings)
+    override_engine: _toggle("Engine", "Use a different render engine for this job",
+                             _seed("override_engine", ("render_engine",)))
+    render_engine: bpy.props.EnumProperty(name="Engine", items=get_available_renderers,
+                                          options=_RUNTIME, description="Render engine")
+    override_format: _toggle("Format", "Use a different file format for this job",
+                             _seed("override_format", ("render_format",)))
+    render_format: bpy.props.EnumProperty(name="Format", items=get_file_format_items,
+                                          options=_RUNTIME, description="File format")
+    override_view_layer: _toggle("View Layer", "Render only one view layer",
+                                 _seed("override_view_layer", ("view_layer",)))
+    view_layer: bpy.props.StringProperty(name="View Layer", default="", options=_RUNTIME,
+                                         description="The view layer to render")
+    override_transparent: _toggle("Transparent", "Turn the transparent background on or off",
+                                  _seed("override_transparent", ("film_transparent",)))
+    film_transparent: bpy.props.BoolProperty(name="Transparent", options=_RUNTIME,
+                                             description="Render the world background transparent")
+    override_compositor: _toggle("Compositing", "Turn compositing on or off for this job",
+                                 _seed("override_compositor", ("use_compositor",)))
+    use_compositor: bpy.props.BoolProperty(name="Compositing", default=True, options=_RUNTIME,
+                                           description="Use the compositor while rendering")
+    override_device: _toggle("Device", "Render on CPU or GPU (Cycles)",
+                             _seed("override_device", ("device",)))
+    device: bpy.props.EnumProperty(name="Device", default='GPU', options=_RUNTIME,
+                                   items=[('CPU', "CPU", "Render on the CPU"),
+                                          ('GPU', "GPU", "Render on the GPU")])
+    override_time_limit: _toggle("Time Limit", "Limit the render time per frame (Cycles)",
+                                 _seed("override_time_limit", ("time_limit",)))
+    time_limit: bpy.props.FloatProperty(name="Time Limit", default=0.0, min=0.0, soft_max=3600.0,
+                                        options=_RUNTIME, description="Seconds (0 = unlimited)")
+    override_persistent_data: _toggle("Persistent Data", "Keep scene data between frames (Cycles)",
+                                      _seed("override_persistent_data", ("use_persistent_data",)))
+    use_persistent_data: bpy.props.BoolProperty(name="Persistent Data", options=_RUNTIME,
+                                                description="Keep scene data in memory between frames")
 
-
-    # Job status tracking
+    # Last render (runtime, never stored)
     render_status: bpy.props.EnumProperty(
-        name="Render Status",
-        items=[
-            ('PENDING', "Pending", "Job has not started yet", 'RADIOBUT_OFF', 0),
-            ('RENDERING', "Rendering", "Job is currently rendering", 'RESTRICT_RENDER_OFF', 1),
-            ('COMPLETED', "Completed", "Job finished successfully", 'CHECKMARK', 2),
-            ('FAILED', "Failed", "Job failed with an error", 'ERROR', 3),
-            ('CANCELLED', "Cancelled", "Job was cancelled", 'PANEL_CLOSE', 4),
-            ('PAUSED', "Paused", "Job was paused; Resume continues it", 'PAUSE', 5),
-        ],
-        default='PENDING',
-        description="Current status of this render job",
-        options={'SKIP_SAVE'}
-    )
+        name="Render Status", default='PENDING', options=_RUNTIME,
+        items=[('PENDING', "Pending", "Not rendered yet"),
+               ('RENDERING', "Rendering", "Rendering now"),
+               ('COMPLETED', "Completed", "Finished"),
+               ('FAILED', "Failed", "Failed; see the reason and the log"),
+               ('CANCELLED', "Cancelled", "Stopped"),
+               ('PAUSED', "Paused", "Paused; Resume continues it")])
+    status_reason: bpy.props.StringProperty(name="Result", options=_RUNTIME,
+                                            description="Why the job failed, or what was skipped")
+    log_path: bpy.props.StringProperty(name="Log", subtype='FILE_PATH', options=_RUNTIME,
+                                       description="Log file of the job's last render")
+    completed_frames: bpy.props.IntProperty(default=0, options=_RUNTIME)
+    total_frames: bpy.props.IntProperty(default=0, options=_RUNTIME)
 
-    completed_frames: bpy.props.IntProperty(
-        name="Completed Frames",
-        default=0,
-        min=0,
-        description="Number of frames completed for this job",
-        options={'SKIP_SAVE'}
-    )
 
-    total_frames: bpy.props.IntProperty(
-        name="Total Frames",
-        default=0,
-        min=0,
-        description="Total frames in this job",
-        options={'SKIP_SAVE'}
-    )
-
-    error_message: bpy.props.StringProperty(
-        name="Error Message",
-        default="",
-        description="Error message if job failed",
-        options={'SKIP_SAVE'}
-    )
-
-    start_time: bpy.props.FloatProperty(
-        name="Start Time",
-        default=0.0,
-        description="Timestamp when job started rendering",
-        options={'SKIP_SAVE'}
-    )
-
-    end_time: bpy.props.FloatProperty(
-        name="End Time",
-        default=0.0,
-        description="Timestamp when job finished",
-        options={'SKIP_SAVE'}
-    )
-    
-    override_format: bpy.props.BoolProperty(
-        name="Override Format", 
-        default=False,
-        description="Use a custom output format for this job",
-        update=update_override_format,
-        options={'SKIP_SAVE'}
-    )
-    render_format: bpy.props.EnumProperty(
-        name="Format",
-        items=get_file_format_items,
-        description="File format for the rendered output",
-        options={'SKIP_SAVE'}
-    )
+# --- Settings and state --------------------------------------------------------------------
 
 class RenderCueSettings(bpy.types.PropertyGroup):
-    """Global settings and state for the RenderCue addon."""
-    jobs: bpy.props.CollectionProperty(type=RenderCueJob, options={'SKIP_SAVE'})
-    active_job_index: bpy.props.IntProperty(name="Active Job Index", default=0, options={'SKIP_SAVE'})
-    
-    # Dynamic key for preview collection to force UI updates
-    
+    """The queue, where renders go, and the state of the current render."""
+
+    jobs: bpy.props.CollectionProperty(type=RenderCueJob, options=_RUNTIME)
+    active_job_index: bpy.props.IntProperty(default=0, options=_RUNTIME)
     output_location: bpy.props.EnumProperty(
-        name="Output Location",
-        items=[
-            ('SCENE', "Scene Output", "Use each scene's own output path from Output Properties (supports # padding and path templates). Scenes still on the default /tmp/ path render next to the blend file"),
-            ('BLEND', "Next to Blend File", "Save renders in a <BlendName>_RenderCue folder next to the blend file, one subfolder per scene"),
-            ('CUSTOM', "Custom Directory", "Save renders to a custom directory, one subfolder per scene"),
-        ],
-        default='SCENE',
+        name="Output Location", default='SCENE', options=_RUNTIME,
         description="Where to save the rendered files",
-        options={'SKIP_SAVE'}
-    )
-    
+        items=[('SCENE', "Scene Output", "Each scene's own Output Properties path (# padding and "
+                "path templates work). Scenes still on /tmp/ render next to the blend file"),
+               ('BLEND', "Next to Blend File", "A <BlendName>_RenderCue folder next to the blend "
+                "file, one subfolder per scene"),
+               ('CUSTOM', "Custom Directory", "A folder you choose, one subfolder per scene")])
     global_output_path: bpy.props.StringProperty(
-        name="Global Output",
-        # subtype='DIR_PATH', # Removed to prevent red highlight
-        default="//render_cue_output/",
-        description="Base directory for batch renders",
-        options={'SKIP_SAVE'}
-    )
+        name="Custom Directory", default="//render_cue_output/", options=_RUNTIME,
+        description="Base folder when Output Location is Custom Directory")
 
+    # Current render
+    is_rendering: bpy.props.BoolProperty(options=_RUNTIME)
+    stop_requested: bpy.props.BoolProperty(options=_RUNTIME)
+    pause_requested: bpy.props.BoolProperty(options=_RUNTIME)
+    current_job_is_video: bpy.props.BoolProperty(options=_RUNTIME)
+    current_job_index: bpy.props.IntProperty(options=_RUNTIME)
+    total_jobs_count: bpy.props.IntProperty(options=_RUNTIME)
+    finished_frames_count: bpy.props.IntProperty(options=_RUNTIME)
+    total_frames_to_render: bpy.props.IntProperty(options=_RUNTIME)
+    skipped_frames_count: bpy.props.IntProperty(options=_RUNTIME)
+    average_frame_seconds: bpy.props.FloatProperty(options=_RUNTIME)
+    etr: bpy.props.StringProperty(default="--:--", options=_RUNTIME)
+    snapshot_label: bpy.props.StringProperty(options=_RUNTIME)
+    saved_during_render: bpy.props.BoolProperty(options=_RUNTIME)
 
+    # A stopped render of this file that can be resumed
+    resume_run_dir: bpy.props.StringProperty(options=_RUNTIME)
+    resume_paused: bpy.props.BoolProperty(options=_RUNTIME)
+    resume_label: bpy.props.StringProperty(options=_RUNTIME)
 
-    presets_path: bpy.props.StringProperty(
-        name="Presets Path",
-        subtype='DIR_PATH',
-        default="//presets/",
-        description="Directory where render queue presets are saved and loaded from",
-        options={'SKIP_SAVE'}
-    )
-
-    # Runtime State (Not saved)
-    is_rendering: bpy.props.BoolProperty(
-        name="Is Rendering",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    pause_requested: bpy.props.BoolProperty(
-        name="Pause Requested",
-        description="Pausing after the frame being rendered",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    current_job_is_video: bpy.props.BoolProperty(
-        name="Current Job Is Video",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    stop_requested: bpy.props.BoolProperty(
-        name="Stop Requested",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    # Snapshot and resume (see snapshot.py)
-    snapshot_label: bpy.props.StringProperty(
-        name="Snapshot Time",
-        description="When the file being rendered was captured",
-        default="",
-        options={'SKIP_SAVE'}
-    )
-
-    saved_during_render: bpy.props.BoolProperty(
-        name="Saved During Render",
-        description="The file was saved while the queue was rendering",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    resume_run_dir: bpy.props.StringProperty(
-        name="Resumable Run",
-        description="Folder of a stopped render of this file that can be resumed",
-        default="",
-        options={'SKIP_SAVE'}
-    )
-
-    resume_paused: bpy.props.BoolProperty(
-        name="Resumable Run Was Paused",
-        description="The resumable render was paused (not stopped)",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
-
-    resume_label: bpy.props.StringProperty(
-        name="Resume Label",
-        default="",
-        options={'SKIP_SAVE'}
-    )
-    
-    current_job_index: bpy.props.IntProperty(
-        name="Current Job Index",
-        default=0,
-        options={'SKIP_SAVE'}
-    )
-    
-    total_jobs_count: bpy.props.IntProperty(
-        name="Total Jobs",
-        default=0,
-        options={'SKIP_SAVE'}
-    )
-    
-    progress_message: bpy.props.StringProperty(
-        name="Progress Message",
-        default="",
-        options={'SKIP_SAVE'}
-    )
-    
-    etr: bpy.props.StringProperty(
-        name="Estimated Time Remaining",
-        default="--:--",
-        options={'SKIP_SAVE'}
-    )
-    
-    start_time: bpy.props.FloatProperty(
-        name="Start Time",
-        default=0.0,
-        options={'SKIP_SAVE'}
-    )
-    
-    finished_frames_count: bpy.props.IntProperty(
-        name="Finished Frames",
-        default=0,
-        options={'SKIP_SAVE'}
-    )
-
-    failed_frames_count: bpy.props.IntProperty(default=0, options={'SKIP_SAVE'})
-    skipped_frames_count: bpy.props.IntProperty(default=0, options={'SKIP_SAVE'})
-    average_frame_seconds: bpy.props.FloatProperty(default=0.0, options={'SKIP_SAVE'})
-    
-    total_frames_to_render: bpy.props.IntProperty(
-        name="Total Frames",
-        default=0,
-        options={'SKIP_SAVE'}
-    )
-    
-    
-    
+    # Last render's result
     last_render_status: bpy.props.EnumProperty(
-        name="Last Render Status",
-        items=[
-            ('NONE', "None", ""),
-            ('SUCCESS', "Success", ""),
-            ('FAILED', "Failed", ""),
-            ('CANCELLED', "Cancelled", ""),
-            ('PAUSED', "Paused", "")
-        ],
-        default='NONE',
-        options={'SKIP_SAVE'}
-    )
+        default='NONE', options=_RUNTIME,
+        items=[('NONE', "None", ""), ('SUCCESS', "Success", ""), ('FAILED', "Failed", ""),
+               ('CANCELLED', "Cancelled", ""), ('PAUSED', "Paused", "")])
+    last_render_message: bpy.props.StringProperty(options=_RUNTIME)
+    completion_statusbar_timestamp: bpy.props.FloatProperty(options=_RUNTIME)
 
-    last_render_message: bpy.props.StringProperty(
-        name="Last Render Message",
-        default="",
-        options={'SKIP_SAVE'}
-    )
-
-    # Status Bar Completion Timestamp
-    completion_statusbar_timestamp: bpy.props.FloatProperty(
-        name="Completion Timestamp",
-        default=0.0,
-        options={'SKIP_SAVE'}
-    )
-
-
-    # Queue Preview UI State
-
-    # UI State (Collapse/Expand)
-    ui_show_global_output: bpy.props.BoolProperty(name="Show Global Output", default=False, options={'SKIP_SAVE'})
-    ui_show_job_output: bpy.props.BoolProperty(name="Show Job Output", default=False, options={'SKIP_SAVE'})
-    ui_show_render: bpy.props.BoolProperty(name="Show Render", default=False, options={'SKIP_SAVE'})
-    
-
-        
+    # Panel sections
+    ui_show_render: bpy.props.BoolProperty(options=_RUNTIME)
+    ui_show_job_output: bpy.props.BoolProperty(options=_RUNTIME)
+    ui_show_global_output: bpy.props.BoolProperty(options=_RUNTIME)
 
 
 def register():
     bpy.utils.register_class(RenderCueJob)
     bpy.utils.register_class(RenderCueSettings)
-    
-    # Store settings in WindowManager so they are global across scenes
-    # We handle persistence manually via Text Block
-    if not hasattr(bpy.types.WindowManager, "rendercue"):
-        bpy.types.WindowManager.rendercue = bpy.props.PointerProperty(type=RenderCueSettings)
+    bpy.types.WindowManager.rendercue = bpy.props.PointerProperty(type=RenderCueSettings)
+
 
 def unregister():
-    try:
+    if hasattr(bpy.types.WindowManager, "rendercue"):
         del bpy.types.WindowManager.rendercue
-    except AttributeError:
-        pass
-        
-    try:
-        bpy.utils.unregister_class(RenderCueSettings)
-    except RuntimeError:
-        pass
-        
-    try:
-        bpy.utils.unregister_class(RenderCueJob)
-    except RuntimeError:
-        pass
-
-
-
+    for cls in (RenderCueSettings, RenderCueJob):
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass

@@ -30,7 +30,7 @@ TEXT_BLOCK = ".rendercue_data"
 
 # Runtime state, never stored
 _RUNTIME = {"rna_type", "render_status", "completed_frames", "total_frames",
-            "error_message", "start_time", "end_time", "log_path", "status_reason"}
+            "log_path", "status_reason"}
 # Settings stored with the queue
 _SETTINGS = ("output_location", "global_output_path")
 

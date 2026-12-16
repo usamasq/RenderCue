@@ -14,6 +14,5 @@ blender_version_min = "4.5.0"
 
 # Permissions
 [permissions]
-files = "Save renders to user-defined directories"
-network = "Send render notifications via Webhooks"
+files = "Write renders, render logs, and a temporary copy of the .blend file next to it"
 

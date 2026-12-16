@@ -24,11 +24,11 @@ from . import checks
 from . import paths
 from . import profiles
 from . import version_compat
-from .constants import UI_STATUS_ICONS
 
+UI_STATUS_ICONS = {'PENDING': 'SORTTIME', 'RENDERING': 'RENDER_ANIMATION', 'COMPLETED': 'CHECKMARK',
+                   'FAILED': 'ERROR', 'CANCELLED': 'CANCEL', 'PAUSED': 'PAUSE'}
+RESULT_ICONS = {'SUCCESS': 'CHECKMARK', 'FAILED': 'ERROR', 'CANCELLED': 'CANCEL', 'PAUSED': 'PAUSE'}
 
-def _icon(name):
-    return version_compat.get_icon(name)
 
 
 def _active_job(settings):
@@ -50,7 +50,7 @@ class RENDER_UL_render_cue_jobs(bpy.types.UIList):
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
         if not item.scene:
-            layout.label(text="Missing scene", icon=_icon('ERROR'))
+            layout.label(text="Missing scene", icon='ERROR')
             return
         no_camera = _needs_camera_but_has_none(item)
         missing_profile = profiles.get(profiles.job_profile_name(item)) is None
@@ -63,7 +63,7 @@ class RENDER_UL_render_cue_jobs(bpy.types.UIList):
 
         status_icon = 'ERROR' if (no_camera or missing_profile) else \
             UI_STATUS_ICONS.get(item.render_status, 'QUESTION')
-        row.label(text="", icon=_icon(status_icon))
+        row.label(text="", icon=status_icon)
         name = item.scene.name + (" (no camera)" if no_camera else "")
         row.label(text=name, translate=False)
 
@@ -93,15 +93,15 @@ def draw_profile_row(layout, job):
     """Profile dropdown with Blender-style + / - buttons, and what it does."""
     box = layout.box()
     row = box.row(align=True)
-    row.label(text="Profile", icon=_icon('PRESET'))
+    row.label(text="Profile", icon='PRESET')
     missing = profiles.get(profiles.job_profile_name(job)) is None
     sub = row.row(align=True)
     sub.alert = missing
     sub.menu("RENDERCUE_MT_profiles", text=profiles.label(job))
     if profiles.is_modified(job):
-        sub.operator("rendercue.reset_profile", text="", icon=_icon('LOOP_BACK'))
-    sub.operator("rendercue.add_profile", text="", icon=_icon('ADD'))
-    sub.operator("rendercue.remove_profile", text="", icon=_icon('REMOVE'))
+        sub.operator("rendercue.reset_profile", text="", icon='LOOP_BACK')
+    sub.operator("rendercue.add_profile", text="", icon='ADD')
+    sub.operator("rendercue.remove_profile", text="", icon='REMOVE')
 
     info = box.row()
     info.scale_y = 0.8
@@ -138,7 +138,7 @@ def draw_quality(layout, settings, job):
     open_ = settings.ui_show_render or profiles.is_modified(job)
     row = layout.row()
     row.prop(settings, "ui_show_render", text="Adjust This Job",
-             icon=_icon('TRIA_DOWN' if open_ else 'TRIA_RIGHT'), emboss=False)
+             icon='TRIA_DOWN' if open_ else 'TRIA_RIGHT', emboss=False)
     if not open_:
         return
     col = layout.column()
@@ -189,7 +189,7 @@ def draw_shot(layout, settings, job):
     else:
         sub.active = False
         sub.label(text=_short_path(out_dir) or "Not set")
-    sub.operator("rendercue.open_output_folder", text="", icon=_icon('FILE_FOLDER'))
+    sub.operator("rendercue.open_output_folder", text="", icon='FILE_FOLDER')
 
 
 def _short_path(path, keep=3):
@@ -206,7 +206,7 @@ def draw_more(layout, settings, job):
     open_ = settings.ui_show_job_output or active
     row = layout.row()
     row.prop(settings, "ui_show_job_output", text="More",
-             icon=_icon('TRIA_DOWN' if open_ else 'TRIA_RIGHT'), emboss=False)
+             icon='TRIA_DOWN' if open_ else 'TRIA_RIGHT', emboss=False)
     if not open_:
         return
     scene = job.scene
@@ -245,9 +245,9 @@ def draw_result(layout, job):
     failed = job.render_status == 'FAILED'
     row.alert = failed
     row.label(text=job.status_reason or "Last render finished",
-              icon=_icon('ERROR' if failed else 'INFO'))
+              icon='ERROR' if failed else 'INFO')
     if job.log_path:
-        row.operator("rendercue.open_job_log", text="Log", icon=_icon('TEXT'))
+        row.operator("rendercue.open_job_log", text="Log", icon='TEXT')
 
 
 def draw_selected_job(layout, context, settings):
@@ -255,13 +255,13 @@ def draw_selected_job(layout, context, settings):
     if job is None or job.scene is None:
         return
     box = layout.box()
-    box.label(text=job.scene.name, icon=_icon('SCENE_DATA'), translate=False)
+    box.label(text=job.scene.name, icon='SCENE_DATA', translate=False)
     draw_result(box, job)
     for issue in checks.check_job(context, job, settings.active_job_index + 1):
         row = box.row()
         row.alert = issue.level == checks.ERROR
         text = issue.message.split(": ", 1)[-1]
-        row.label(text=text, icon=_icon('ERROR' if issue.level == checks.ERROR else 'INFO'))
+        row.label(text=text, icon='ERROR' if issue.level == checks.ERROR else 'INFO')
     draw_profile_row(box, job)
     draw_quality(box, settings, job)
     draw_shot(box, settings, job)
@@ -274,7 +274,7 @@ def draw_output_location(layout, settings):
     open_ = settings.ui_show_global_output
     row = layout.row()
     row.prop(settings, "ui_show_global_output", text="Where Renders Go",
-             icon=_icon('TRIA_DOWN' if open_ else 'TRIA_RIGHT'), emboss=False)
+             icon='TRIA_DOWN' if open_ else 'TRIA_RIGHT', emboss=False)
     if not open_:
         return
     col = layout.column()
@@ -290,30 +290,29 @@ def draw_start(layout, settings):
     if settings.resume_run_dir:
         box = layout.box()
         what = "Paused" if settings.resume_paused else "Stopped"
-        box.label(text=f"{what} render: {settings.resume_label}", icon=_icon('PAUSE'))
+        box.label(text=f"{what} render: {settings.resume_label}", icon='PAUSE')
         row = box.row()
         row.scale_y = 1.6
-        row.operator("rendercue.resume_render", icon=_icon('PLAY'), text="Resume")
+        row.operator("rendercue.resume_render", icon='PLAY', text="Resume")
         row = box.row(align=True)
-        row.operator("rendercue.confirm_render", icon=_icon('FILE_REFRESH'),
+        row.operator("rendercue.confirm_render", icon='FILE_REFRESH',
                      text="Start Over With Your Changes")
-        row.operator("rendercue.discard_resume", icon=_icon('TRASH'), text="")
+        row.operator("rendercue.discard_resume", icon='TRASH', text="")
         return
     row = layout.row()
     row.scale_y = 1.6
     row.enabled = any(j.enabled and j.scene for j in settings.jobs)
-    row.operator("rendercue.confirm_render", icon=_icon('RENDER_ANIMATION'), text="Render Queue")
+    row.operator("rendercue.confirm_render", icon='RENDER_ANIMATION', text="Render Queue")
 
 
 def draw_last_result(layout, settings):
     if settings.last_render_status == 'NONE' or not settings.last_render_message:
         return
-    icons = {'SUCCESS': 'CHECKMARK', 'FAILED': 'ERROR', 'CANCELLED': 'CANCEL', 'PAUSED': 'PAUSE'}
     row = layout.row(align=True)
     row.alert = settings.last_render_status == 'FAILED'
     row.label(text=settings.last_render_message,
-              icon=_icon(icons.get(settings.last_render_status, 'INFO')))
-    row.operator("rendercue.clear_status", text="", icon=_icon('X'))
+              icon=RESULT_ICONS.get(settings.last_render_status, 'INFO'))
+    row.operator("rendercue.clear_status", text="", icon='X')
 
 
 def draw_progress(layout, settings):
@@ -336,15 +335,15 @@ def draw_progress(layout, settings):
         row.active = False
         row.label(text=", ".join(details))
     if settings.saved_during_render:
-        box.label(text="Your saved changes will be used in the next render", icon=_icon('INFO'))
+        box.label(text="Your saved changes will be used in the next render", icon='INFO')
     row = box.row(align=True)
     row.scale_y = 1.4
     if settings.pause_requested:
         row.label(text="Pausing after this video..." if settings.current_job_is_video
-                  else "Pausing after the current frame...", icon=_icon('PAUSE'))
+                  else "Pausing after the current frame...", icon='PAUSE')
     else:
-        row.operator("rendercue.pause_render", icon=_icon('PAUSE'), text="Pause")
-    row.operator("rendercue.stop_render", icon=_icon('CANCEL'), text="Stop")
+        row.operator("rendercue.pause_render", icon='PAUSE', text="Pause")
+    row.operator("rendercue.stop_render", icon='CANCEL', text="Stop")
 
 
 class RENDERCUE_PT_queue(bpy.types.Panel):
@@ -364,24 +363,24 @@ class RENDERCUE_PT_queue(bpy.types.Panel):
 
         if not settings.jobs and bpy.data.texts.get(".rendercue_data"):
             row = layout.row(align=True)
-            row.label(text="This file has a saved queue", icon=_icon('INFO'))
-            row.operator("rendercue.load_data", icon=_icon('IMPORT'), text="Load")
+            row.label(text="This file has a saved queue", icon='INFO')
+            row.operator("rendercue.load_data", icon='IMPORT', text="Load")
 
         row = layout.row()
         row.template_list("RENDER_UL_render_cue_jobs", "", settings, "jobs",
                           settings, "active_job_index", rows=4)
         col = row.column(align=True)
-        col.operator("rendercue.add_job", icon=_icon('ADD'), text="")
-        col.operator("rendercue.remove_job", icon=_icon('REMOVE'), text="")
+        col.operator("rendercue.add_job", icon='ADD', text="")
+        col.operator("rendercue.remove_job", icon='REMOVE', text="")
         col.separator()
-        col.menu("RENDERCUE_MT_job_context_menu", icon=_icon('DOWNARROW_HLT'), text="")
+        col.menu("RENDERCUE_MT_job_context_menu", icon='DOWNARROW_HLT', text="")
         col.separator()
-        col.operator("rendercue.move_job", icon=_icon('TRIA_UP'), text="").direction = 'UP'
-        col.operator("rendercue.move_job", icon=_icon('TRIA_DOWN'), text="").direction = 'DOWN'
+        col.operator("rendercue.move_job", icon='TRIA_UP', text="").direction = 'UP'
+        col.operator("rendercue.move_job", icon='TRIA_DOWN', text="").direction = 'DOWN'
 
         row = layout.row(align=True)
-        row.operator("rendercue.populate_all", icon=_icon('SCENE_DATA'), text="Add All Scenes")
-        row.menu("RENDERCUE_MT_presets_menu", icon=_icon('FILE'), text="Queue File")
+        row.operator("rendercue.populate_all", icon='SCENE_DATA', text="Add All Scenes")
+        row.menu("RENDERCUE_MT_presets_menu", icon='FILE', text="Queue File")
 
         if not settings.jobs:
             row = layout.row()
@@ -406,20 +405,21 @@ class RENDERCUE_MT_job_context_menu(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         settings = context.window_manager.rendercue
-        layout.operator("rendercue.move_job_to_top", icon=_icon('TRIA_UP_BAR'))
-        layout.operator("rendercue.move_job_to_bottom", icon=_icon('TRIA_DOWN_BAR'))
+        layout.operator("rendercue.move_job", text="Move to Top", icon='TRIA_UP_BAR').direction = 'TOP'
+        layout.operator("rendercue.move_job", text="Move to Bottom",
+                        icon='TRIA_DOWN_BAR').direction = 'BOTTOM'
         layout.separator()
         if _active_job(settings) is not None:
             op = layout.operator("rendercue.switch_to_job_scene", text="Go to Scene",
-                                 icon=_icon('SCENE_DATA'))
+                                 icon='SCENE_DATA')
             op.index = settings.active_job_index
             layout.operator("rendercue.open_output_folder", text="Open Output Folder",
-                            icon=_icon('FILE_FOLDER'))
-            layout.operator("rendercue.open_job_log", text="Open Log", icon=_icon('TEXT'))
+                            icon='FILE_FOLDER')
+            layout.operator("rendercue.open_job_log", text="Open Log", icon='TEXT')
         layout.separator()
-        layout.operator("rendercue.validate_queue", text="Check Queue", icon=_icon('CHECKMARK'))
+        layout.operator("rendercue.validate_queue", text="Check Queue", icon='CHECKMARK')
         layout.separator()
-        layout.operator("rendercue.remove_job", text="Remove Job", icon=_icon('TRASH'))
+        layout.operator("rendercue.remove_job", text="Remove Job", icon='TRASH')
 
 
 class RENDERCUE_MT_presets_menu(bpy.types.Menu):
@@ -429,8 +429,8 @@ class RENDERCUE_MT_presets_menu(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator("rendercue.save_preset", icon=_icon('FILE_TICK'))
-        layout.operator("rendercue.load_preset", icon=_icon('FILE_FOLDER'))
+        layout.operator("rendercue.save_preset", icon='FILE_TICK')
+        layout.operator("rendercue.load_preset", icon='FILE_FOLDER')
 
 
 class RENDERCUE_MT_profiles(bpy.types.Menu):
@@ -450,11 +450,11 @@ class RENDERCUE_MT_profiles(bpy.types.Menu):
                 layout.separator()
                 builtin_done = True
             icon = 'CHECKMARK' if name == current else 'BLANK1'
-            layout.operator("rendercue.set_profile", text=name, icon=_icon(icon)).name = name
+            layout.operator("rendercue.set_profile", text=name, icon=icon).name = name
         if current and profiles.get(current) is not None and len(settings.jobs) > 1:
             layout.separator()
             op = layout.operator("rendercue.set_profile", text=f"Use {current} for All Jobs",
-                                 icon=_icon('DUPLICATE'))
+                                 icon='DUPLICATE')
             op.name, op.all_jobs = current, True
 
 
@@ -463,11 +463,11 @@ def draw_render_menu(self, context):
     settings = context.window_manager.rendercue
     layout = self.layout
     layout.separator()
-    layout.operator("rendercue.add_job", text="Add Scene to RenderCue", icon=_icon('ADD'))
+    layout.operator("rendercue.add_job", text="Add Scene to RenderCue", icon='ADD')
     if settings.resume_run_dir and not settings.is_rendering:
-        layout.operator("rendercue.resume_render", text="Resume RenderCue Queue", icon=_icon('PLAY'))
+        layout.operator("rendercue.resume_render", text="Resume RenderCue Queue", icon='PLAY')
     layout.operator("rendercue.confirm_render", text="Render RenderCue Queue",
-                    icon=_icon('RENDER_ANIMATION'))
+                    icon='RENDER_ANIMATION')
 
 
 # --- Status bar ----------------------------------------------------------------------------
@@ -502,16 +502,16 @@ def draw_status_bar(self, context):
     if settings.is_rendering:
         row = layout.row(align=True)
         row.label(text=status_bar_text(settings),
-                  icon=_icon('PAUSE' if settings.pause_requested else 'RENDER_ANIMATION'))
+                  icon='PAUSE' if settings.pause_requested else 'RENDER_ANIMATION')
         if not settings.pause_requested:
-            row.operator("rendercue.pause_render", text="", icon=_icon('PAUSE'))
-        row.operator("rendercue.stop_render", text="", icon=_icon('CANCEL'))
+            row.operator("rendercue.pause_render", text="", icon='PAUSE')
+        row.operator("rendercue.stop_render", text="", icon='CANCEL')
         return
 
     if settings.resume_run_dir and settings.resume_paused:
         row = layout.row(align=True)
-        row.label(text=f"RenderCue paused: {settings.resume_label}", icon=_icon('PAUSE'))
-        row.operator("rendercue.resume_render", text="Resume", icon=_icon('PLAY'))
+        row.label(text=f"RenderCue paused: {settings.resume_label}", icon='PAUSE')
+        row.operator("rendercue.resume_render", text="Resume", icon='PLAY')
         return
 
     # The result of the last render, for a few seconds
@@ -523,9 +523,8 @@ def draw_status_bar(self, context):
         return
     if time.time() - settings.completion_statusbar_timestamp >= prefs.statusbar_display_seconds:
         return
-    icons = {'SUCCESS': 'CHECKMARK', 'FAILED': 'ERROR', 'CANCELLED': 'CANCEL', 'PAUSED': 'PAUSE'}
     layout.label(text=f"RenderCue: {settings.last_render_message}",
-                 icon=_icon(icons.get(settings.last_render_status, 'INFO')))
+                 icon=RESULT_ICONS.get(settings.last_render_status, 'INFO'))
 
 
 # --- Registration --------------------------------------------------------------------------

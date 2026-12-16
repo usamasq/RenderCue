@@ -30,7 +30,6 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5
 - **Queue File**: Save the queue to a JSON file and load it in another .blend file.
 - **Notifications**:
   - **Desktop Notifications**: Native notifications on Windows, macOS and Linux when the queue finishes.
-  - **Webhooks**: Send completion reports to your Discord or Slack channels.
 
 ## 📦 Installation
 

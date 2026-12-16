@@ -21,10 +21,10 @@ The queue lives in the open Blender session. When you press Render, RenderCue sa
 | `render.py` | yes | The modal operator: builds specs, starts a `QueueRun`, mirrors its state into the UI properties, and shows the summary and notifications at the end. |
 | `properties.py` | yes | `RenderCueJob` / `RenderCueSettings` property groups, registered on the WindowManager. |
 | `ui.py` | yes | One panel (Properties → Output), the job list, the Render menu entries and the status bar. It only draws; tests draw it through a recording layout (`tests/test_panel.py`) that checks every property, operator and menu it names exists. |
-| `operators.py`, `ui_helpers.py` | yes | User actions and the confirm dialog. |
+| `operators.py` | yes | User actions and the confirm dialog. |
 | `version_compat.py` | yes | Differences between Blender 4.5 and 5.x (media types, format lists, Cycles devices, engines). The worker imports it as a plain module. |
-| `notifications.py` | no | Desktop notifications (Windows, macOS, Linux) and webhooks. |
-| `preferences.py`, `constants.py`, `__init__.py` | yes | Preferences, UI constants and registration. |
+| `notifications.py` | no | Desktop notifications (Windows, macOS, Linux). |
+| `preferences.py`, `__init__.py` | yes | Preferences and registration. |
 
 ## Run folder
 

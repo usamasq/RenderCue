@@ -28,16 +28,22 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 - **Jobs can be turned off** with a checkbox in the list instead of being removed.
 - The queue is stored with a schema version. Older queues still load, and a queue saved by a newer RenderCue is refused instead of being misread.
 - Compositor checks use the Blender 5.3 compositor effects API, so no deprecated API is called.
+- **Go to Scene** only switches the scene; it no longer changes your workspace.
+
+### Fixed
+
+- **Eevee on Blender 4.5**: sample overrides and the Preview and Draft profiles' samples were ignored for Eevee scenes, and the Engine override offered an Eevee name 4.5 doesn't accept. The engine list now comes from the running Blender.
 
 ### Removed
 
 - The **3D Viewport panel**, the **Dashboard** sub-panel, the **live preview thumbnail**, the **summary popup** and **Apply to All**. Progress is in the status bar, and results are on each job.
 - The **Draft / Production quick presets**, replaced by render profiles. "Presets" (saving the queue to a file) is now called **Queue File**.
 - The "Renumber frame step output" preference.
+- **Webhooks** (Discord/Slack completion messages). RenderCue no longer needs network access.
 
 ### Developer
 
-- Automated tests (`tests/`) run the add-on and real renders on Blender 4.2 and the latest Blender through the `bpy` package, in CI on every push.
+- Automated tests (`tests/`) run the add-on and real renders on Blender 4.5 LTS and the latest Blender through the `bpy` package, in CI on every push.
 - Release zips no longer include `__pycache__`.
 
 ## [1.2.0] - 2026-12-15

@@ -240,9 +240,9 @@ def test_profile_row_and_menu_draw(project, addon):
 
 
 def test_confirm_dialog_shows_what_the_profile_renders(project, addon):
-    from rendercue import ui_helpers
+    from rendercue import operators
     job = _job(addon, project.scene("Shot", frames=(1, 10)), "Preview")
-    details = ui_helpers.get_job_confirmation_details(job)
+    details = operators.job_details(job)
     assert details["profile_display"] == "Preview"
     assert details["resolution_display"].endswith("4x4 (25%)")
     assert details["frames_display"] == "5 frames (step 2)"

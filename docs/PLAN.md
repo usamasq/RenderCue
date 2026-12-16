@@ -85,7 +85,7 @@ Everything in 2.0 must serve that sentence. Anything else waits.
 | Quick presets (Draft / Production), queue preset save/load | **Replace** with render profiles | The old presets overwrote users' tuned scene settings. Profiles only apply per job, Final keeps the scene's own settings, and each profile writes to its own folder. |
 | Apply to All | **Defer** | Re-evaluate with generic overrides. |
 | Pause / Resume | **Keep, rebuilt on the snapshot** | Without a snapshot, edits made while paused changed the remaining frames. With it, Resume matches an unbroken render. |
-| Webhooks | **Defer** | Needs an online-access policy and testing; few users. |
+| Webhooks | **Removed** | Needs an online-access policy and testing; few users. Without it the add-on needs no network permission. |
 | Live preview thumbnail | **Defer** | ~150 lines of fragile code; the output folder shows real frames. |
 | Dashboard sub-panel, status-bar timing prefs, summary popup | **Remove** | Duplicated the main panel's results. The status bar indicator stays (see Status). |
 | 3D Viewport N-panel | **Remove** | Second copy of the same UI. The status bar shows progress in every workspace, and the Render menu adds jobs. Easy to bring back if users ask. |
@@ -200,4 +200,4 @@ A feature enters the plan when **all** of these hold:
 
 ### Still open
 
-1. Code size is ~5,200 lines against the ~2,500 target. Left to trim: unused settings in `properties.py`, Blender 4.2 code paths in `version_compat.py`, webhooks (deferred in §4).
+1. Code size is ~4,000 lines against the ~2,500 target (down from ~5,200: unused settings, Blender 4.2 code paths, webhooks, `constants.py` and `ui_helpers.py` are gone). Most of what is left is the features added since the target was set (snapshot, resume, pause, profiles, status bar). Don't trim further for its own sake: cut code when a feature is cut.

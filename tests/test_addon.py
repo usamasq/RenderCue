@@ -196,18 +196,17 @@ def test_unsaved_changes_are_not_an_issue(project, addon):
 def test_panel_icons_exist(project, addon):
     """Icons used by the panel exist in this Blender version."""
     import re
-    from rendercue import version_compat
     known = set(bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items.keys())
     src = ""
     for name in ("ui.py", "operators.py"):
         with open(os.path.join(os.path.dirname(rendercue.__file__), name)) as f:
             src += f.read()
-    used = set()
-    for call in re.findall(r"(?:get_icon|_icon)\(([^()]*)\)", src):
-        used.update(re.findall(r"'([A-Z][A-Z0-9_]+)'", call))
-    used.update(re.findall(r"icon = '([A-Z][A-Z0-9_]+)'", src))
+    used = set(re.findall(r"icon\w*\s*=\s*'([A-Z][A-Z0-9_]+)'", src))
+    used.update(re.findall(r"icon\w*\s*=.*\belse '([A-Z][A-Z0-9_]+)'", src))
+    for table in re.findall(r"icons? = \{[^}]*\}|_ICONS = \{[^}]*\}", src):
+        used.update(re.findall(r":\s*'([A-Z][A-Z0-9_]+)'", table))
     assert len(used) > 20
-    missing = sorted(i for i in used if version_compat.get_icon(i) not in known)
+    missing = sorted(i for i in used if i not in known)
     assert not missing, missing
 
 
@@ -286,3 +285,22 @@ def test_pause_button_requests_a_pause_once(project, addon, workdir):
     finally:
         render._active_run = None
     assert not bpy.ops.rendercue.pause_render.poll()  # nothing rendering
+
+
+def test_engine_list_matches_this_blender(project, addon):
+    """The Engine override offers only ids this Blender accepts, and Eevee is
+    recognised under its 4.5 ('BLENDER_EEVEE_NEXT') and 5.x ('BLENDER_EEVEE') ids."""
+    from rendercue import version_compat
+    scene = bpy.context.scene
+    ids = [i[0] for i in version_compat.get_available_engines()]
+    assert ids[0] == 'CYCLES' and 'BLENDER_WORKBENCH' in ids
+    eevee = [i for i in ids if version_compat.is_eevee_engine(i)]
+    assert len(eevee) == 1
+    for ident in ids:
+        scene.render.engine = ident
+        assert scene.render.engine == ident
+    scene.render.engine = eevee[0]
+    scene.eevee.taa_render_samples = 23
+    job = _add(addon, scene)
+    job.override_samples = True
+    assert job.samples == 23

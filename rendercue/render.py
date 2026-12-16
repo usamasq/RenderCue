@@ -21,7 +21,7 @@ from bpy.app.handlers import persistent
 from . import jobs as job_specs
 from . import runner as queue_runner
 from . import snapshot
-from .notifications import send_webhook, show_notification
+from .notifications import show_notification
 
 log = logging.getLogger("RenderCue")
 
@@ -39,10 +39,6 @@ _STATUS_MAP = {
     queue_runner.CANCELLED: 'CANCELLED',
     queue_runner.PAUSED: 'PAUSED',
 }
-
-
-def active_run():
-    return _active_run
 
 
 def _cleanup_at_exit():
@@ -130,7 +126,6 @@ class _RunMonitor:
         settings.saved_during_render = False
         settings.snapshot_label = _time_label(run.snapshot_time)
         settings.total_jobs_count = len(run.specs)
-        settings.progress_message = "Resuming..." if run.resumed else "Starting..."
         settings.etr = "--:--"
 
         try:
@@ -181,29 +176,21 @@ class _RunMonitor:
             if job.scene is None or job.scene.name != job_state.get("scene", job.scene.name):
                 continue  # the queue was reordered since this run started
             job.render_status = _STATUS_MAP.get(job_state["state"], 'PENDING')
-            reason = job_state["reason"] or "; ".join(job_state["warnings"])
-            job.status_reason = reason
+            job.status_reason = job_state["reason"] or "; ".join(job_state["warnings"])
             job.log_path = job_state["log"]
             job.completed_frames = job_state["frames_done"] + job_state["frames_skipped"]
             job.total_frames = job_state["frames_total"]
-            if job_state["started_at"]:
-                job.start_time = job_state["started_at"]
-            if job_state["ended_at"]:
-                job.end_time = job_state["ended_at"]
 
         totals = run.counts()
         settings.finished_frames_count = totals["frames_done"] + totals["frames_skipped"]
         settings.total_frames_to_render = totals["frames_total"]
         settings.skipped_frames_count = totals["frames_skipped"]
-        settings.failed_frames_count = 0
         settings.pause_requested = run.pause_requested
         current = run.current_job
         settings.current_job_is_video = bool(current and current.get("is_movie"))
         if current:
             settings.current_job_index = [j["id"] for j in run.jobs].index(current["id"])
             settings.average_frame_seconds = current["average_frame_seconds"]
-            done = current["frames_done"] + current["frames_skipped"]
-            settings.progress_message = f"{current['label']}: frame {done}/{current['frames_total']}"
             remaining = totals["frames_total"] - settings.finished_frames_count
             if current["average_frame_seconds"] > 0 and remaining > 0:
                 settings.etr = _format_duration(remaining * current["average_frame_seconds"])
@@ -252,7 +239,6 @@ class _RunMonitor:
             skipped = f", {totals['frames_skipped']} existing skipped" if totals["frames_skipped"] else ""
             message = f"{totals['done']} job(s), {totals['frames_done']} frames{skipped} in {duration}"
         settings.last_render_message = message
-        settings.progress_message = message
         log.info(f"Queue finished: {message}")
 
         prefs = context.preferences.addons[__package__].preferences
@@ -262,9 +248,6 @@ class _RunMonitor:
         user_ended = run.cancelled or run.paused  # the user is at the computer
         if prefs.show_notifications and not user_ended:
             show_notification(title, message)
-        if prefs.webhook_url and not user_ended:
-            send_webhook(prefs.webhook_url, message, title=title,
-                         color=0xff0000 if failed else 0x00ff00)
 
         _tag_redraw(context)
         return {'FINISHED'}

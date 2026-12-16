@@ -1,108 +1,53 @@
+"""RenderCue add-on preferences."""
+
 import bpy
+
 from . import storage
-from . import version_compat
+
+
+def _update_auto_save(self, context):
+    if self.auto_save_queue:
+        storage.register_handlers()
+    else:
+        storage.unregister_handlers()
+
 
 class RenderCuePreferences(bpy.types.AddonPreferences):
-    """Addon preferences for RenderCue."""
     bl_idname = __package__
-    
-    # Preference properties
-    webhook_url: bpy.props.StringProperty(
-        name="Webhook URL",
-        description="Enter a Discord or Slack Webhook URL to receive notifications when renders complete or fail",
-        default=""
-    )
-
-    show_notifications: bpy.props.BoolProperty(
-        name="Show Desktop Notifications",
-        description="Show a system notification when a render batch completes or fails",
-        default=True
-    )
-
-    def update_auto_save(self, context):
-        if self.auto_save_queue:
-            storage.register_handlers()
-        else:
-            storage.unregister_handlers()
 
     auto_save_queue: bpy.props.BoolProperty(
-        name="Auto-Save Queue State",
-        description="Automatically save and restore render queue when saving/loading .blend files",
-        default=True,
-        update=update_auto_save
-    )
-
-    # Completion Feedback Preferences
+        name="Save Queue in the .blend File", default=True, update=_update_auto_save,
+        description="Save the queue with the .blend file and restore it when the file is opened")
+    show_notifications: bpy.props.BoolProperty(
+        name="Desktop Notification", default=True,
+        description="Show a desktop notification when the queue finishes or a job fails")
     show_completion_statusbar: bpy.props.BoolProperty(
-        name="Show Completion in Status Bar",
-        description="Show render completion message in status bar",
-        default=True
-    )
-    
+        name="Result in Status Bar", default=True,
+        description="Show the result of the last render in the status bar")
     statusbar_display_seconds: bpy.props.IntProperty(
-        name="Status Bar Display Time",
-        description="Show status bar message for this many seconds",
-        default=30,
-        min=5,
-        max=120
-    )
-    
+        name="Seconds", default=30, min=5, max=120,
+        description="How long the result stays in the status bar")
+
     def draw(self, context):
         layout = self.layout
-        
-        # Header
-        layout.label(text="RenderCue Addon Settings", icon=version_compat.get_icon('SETTINGS'))
-        layout.separator()
-        
-        # Instructions Section
-        box = layout.box()
-        box.label(text="Quick Start:", icon=version_compat.get_icon('INFO'))
-        col = box.column(align=True)
-        col.label(text="1. Open RenderCue panel (Render Properties or 3D Viewport N-Panel)")
-        col.label(text="2. Click 'Add Scene' or 'Add All Scenes' to build your queue")
-        col.label(text="3. Select a job to configure overrides (resolution, samples, etc.)")
-        col.label(text="4. Click 'Render Cue' to batch render all scenes")
-        layout.separator()
-        
-        # General Preferences
-        layout.separator()
-        layout.label(text="General:")
-        layout.prop(self, "auto_save_queue")
-        
-        # Notifications
-        layout.separator()
-        layout.label(text="Notifications:")
-        layout.prop(self, "show_notifications")
-        layout.prop(self, "webhook_url")
-        
-        # Completion Feedback
-        layout.separator()
-        layout.label(text="Completion Feedback:")
-        row = layout.row()
+        layout.label(text="RenderCue is in Properties > Output, and in the Render menu.")
+        col = layout.column()
+        col.prop(self, "auto_save_queue")
+        col.prop(self, "show_notifications")
+        row = col.row()
         row.prop(self, "show_completion_statusbar")
-        if self.show_completion_statusbar:
-            row.prop(self, "statusbar_display_seconds", text="Duration (s)")
-        
-        layout.separator()
-        layout.separator()
-        
-        # Tips
-        box = layout.box()
-        box.label(text="Tips:", icon=version_compat.get_icon('LIGHTPROBE_SPHERE'))
-        col = box.column(align=True)
-        col.label(text="• Enable 'Auto-Save Queue' to persist queue in .blend files")
-        col.label(text="• Use 'Apply to All' button to copy settings across jobs")
-        col.label(text="• Access RenderCue from Render Properties or 3D View sidebar")
-        
-        layout.separator()
-        
-        # Links
+        sub = row.row()
+        sub.active = self.show_completion_statusbar
+        sub.prop(self, "statusbar_display_seconds")
         row = layout.row()
-        row.operator("wm.url_open", text="Documentation", icon=version_compat.get_icon('URL')).url = "https://github.com/usamasq/RenderCue"
-        row.operator("wm.url_open", text="Report Issue", icon=version_compat.get_icon('ERROR')).url = "https://github.com/usamasq/RenderCue/issues"
+        row.operator("wm.url_open", text="Documentation").url = "https://github.com/usamasq/RenderCue"
+        row.operator("wm.url_open", text="Report an Issue").url = \
+            "https://github.com/usamasq/RenderCue/issues"
+
 
 def register():
     bpy.utils.register_class(RenderCuePreferences)
+
 
 def unregister():
     bpy.utils.unregister_class(RenderCuePreferences)
