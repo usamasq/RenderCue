@@ -39,6 +39,9 @@ DONE = "DONE"
 DONE_WITH_SKIPS = "DONE_WITH_SKIPS"
 FAILED = "FAILED"
 RUNNING = "RUNNING"
+PAUSED = "PAUSED"
+
+PAUSE_FILE = "PAUSE"  # created by the runner next to the status file
 
 
 def log(msg):
@@ -183,16 +186,34 @@ def _run_job(spec, status):
     if resume:
         _prepare_resume(scene, resume)
 
-    status.update(frames_total=len(range(start, end + 1, step)))
+    status.update(frames_total=len(range(start, end + 1, step)), is_movie=is_movie)
+    pause_path = os.path.join(os.path.dirname(os.path.abspath(status.path)), PAUSE_FILE)
     log(f"Rendering '{scene_name}' frames {start}-{end} step {step} "
         f"({scene.render.engine}, {compat.get_image_format(scene)}) to {scene.render.filepath}")
 
     # Progress from Blender's own render handlers
     rendered = {"count": 0, "started": 0.0, "total_seconds": 0.0}
 
+    def pause_if_requested(where):
+        # Images only: a video file can't be continued, so it is finished first
+        if is_movie or not os.path.exists(pause_path):
+            return
+        last = status.data.get("last_written_frame")
+        reason = f"Paused after frame {last}" if last is not None else "Paused before the first frame"
+        status.update(state=PAUSED, reason=reason, current_frame=None, ended_at=time.time())
+        log(f"{reason} ({where})")
+        sys.stdout.flush()
+        os._exit(0)  # every written frame is complete; nothing to clean up
+
     def on_pre(sc, *_):
+        pause_if_requested("before frame")
         rendered["started"] = time.time()
         status.update(current_frame=sc.frame_current)
+
+    def on_write(sc, *_):
+        # The frame is complete on disk: a stop now cuts nothing off
+        status.update(current_frame=None, last_written_frame=sc.frame_current)
+        pause_if_requested("after frame")
 
     def on_post(sc, *_):
         secs = time.time() - rendered["started"] if rendered["started"] else 0.0
@@ -204,11 +225,13 @@ def _run_job(spec, status):
 
     bpy.app.handlers.render_pre.append(on_pre)
     bpy.app.handlers.render_post.append(on_post)
+    bpy.app.handlers.render_write.append(on_write)
     try:
         bpy.ops.render.render(animation=True, scene=scene.name)
     finally:
         bpy.app.handlers.render_pre.remove(on_pre)
         bpy.app.handlers.render_post.remove(on_post)
+        bpy.app.handlers.render_write.remove(on_write)
 
     return _finish(spec, scene, status, rendered["count"], frames_total, is_movie)
 

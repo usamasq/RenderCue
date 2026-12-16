@@ -38,6 +38,7 @@ _STATUS_MAP = {
     queue_runner.DONE_WITH_SKIPS: 'COMPLETED',
     queue_runner.FAILED: 'FAILED',
     queue_runner.CANCELLED: 'CANCELLED',
+    queue_runner.PAUSED: 'PAUSED',
 }
 
 
@@ -72,7 +73,7 @@ def _format_duration(seconds):
 def _tag_redraw(context):
     for window in context.window_manager.windows:
         for area in window.screen.areas:
-            if area.type in {'PROPERTIES', 'VIEW_3D'}:
+            if area.type in {'PROPERTIES', 'VIEW_3D', 'STATUSBAR'}:
                 area.tag_redraw()
 
 
@@ -98,8 +99,10 @@ def refresh_resumable(context=None):
         run_dir = queue_runner.find_resumable(runs_root(), bpy.data.filepath)
     settings.resume_run_dir = run_dir or ""
     settings.resume_label = ""
+    settings.resume_paused = False
     if run_dir:
         data = queue_runner.read_run(run_dir) or {}
+        settings.resume_paused = bool(data.get("paused"))
         jobs = data.get("jobs", [])
         done = sum(1 for j in jobs if j.get("state") in queue_runner.FINISHED_OK)
         settings.resume_label = (f"{done} of {len(jobs)} job(s) done, "
@@ -123,7 +126,8 @@ class _RunMonitor:
             job.total_frames = 0
         settings.is_rendering = True
         settings.stop_requested = False
-        settings.is_paused = False
+        settings.pause_requested = False
+        settings.current_job_is_video = False
         settings.has_preview_image = False
         settings.saved_during_render = False
         settings.snapshot_label = _time_label(run.snapshot_time)
@@ -142,6 +146,7 @@ class _RunMonitor:
         _active_run = run
         settings.resume_run_dir = ""
         settings.resume_label = ""
+        settings.resume_paused = False
         log.info(f"Rendering {len(run.specs)} job(s) from {run.blend_path}, logs in {run.run_dir}")
 
         self._sync(context, run)
@@ -193,7 +198,9 @@ class _RunMonitor:
         settings.total_frames_to_render = totals["frames_total"]
         settings.skipped_frames_count = totals["frames_skipped"]
         settings.failed_frames_count = 0
+        settings.pause_requested = run.pause_requested
         current = run.current_job
+        settings.current_job_is_video = bool(current and current.get("is_movie"))
         if current:
             settings.current_job_index = [j["id"] for j in run.jobs].index(current["id"])
             settings.average_frame_seconds = current["average_frame_seconds"]
@@ -213,6 +220,7 @@ class _RunMonitor:
             self._timer = None
         settings.is_rendering = False
         settings.stop_requested = False
+        settings.pause_requested = False
         _active_run = None
         if run is None:
             return {'CANCELLED'}
@@ -236,7 +244,11 @@ class _RunMonitor:
         settings.saved_during_render = False
         refresh_resumable(context)
 
-        if run.cancelled:
+        if run.paused and not run.cancelled:
+            settings.last_render_status = 'PAUSED'
+            message = (f"Paused with {totals['done']} of {len(run.jobs)} job(s) done. "
+                       f"Resume continues where it stopped")
+        elif run.cancelled:
             settings.last_render_status = 'CANCELLED'
             message = (f"Stopped after {totals['done']} of {len(run.jobs)} job(s). "
                        f"Resume continues where it stopped")
@@ -254,15 +266,17 @@ class _RunMonitor:
 
         prefs = context.preferences.addons[__package__].preferences
         titles = {'SUCCESS': "RenderCue finished", 'FAILED': "RenderCue: jobs failed",
-                  'CANCELLED': "RenderCue stopped"}
+                  'CANCELLED': "RenderCue stopped", 'PAUSED': "RenderCue paused"}
         title = titles[settings.last_render_status]
-        if prefs.show_notifications and not run.cancelled:
+        user_ended = run.cancelled or run.paused  # the user is at the computer
+        if prefs.show_notifications and not user_ended:
             show_notification(title, message)
-        if prefs.webhook_url and not run.cancelled:
+        if prefs.webhook_url and not user_ended:
             send_webhook(prefs.webhook_url, message, title=title,
                          color=0xff0000 if failed else 0x00ff00)
 
-        bpy.app.timers.register(_show_summary, first_interval=0.1)
+        if not run.paused:
+            bpy.app.timers.register(_show_summary, first_interval=0.1)
         _tag_redraw(context)
         return {'FINISHED'}
 
@@ -306,6 +320,31 @@ class RENDERCUE_OT_batch_render(_RunMonitor, bpy.types.Operator):
                                     queue_runner.blender_command(bpy.app.binary_path),
                                     source=bpy.data.filepath, snapshot_time=taken_at)
         return self._begin(context, run)
+
+class RENDERCUE_OT_pause_render(bpy.types.Operator):
+    """Pause after the frame being rendered"""
+
+    bl_idname = "rendercue.pause_render"
+    bl_label = "Pause"
+    bl_description = ("Pause after the frame being rendered. Nothing is lost, and Resume "
+                      "continues with the same version of the file. A video job finishes "
+                      "its file first")
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(_active_run and not _active_run.finished
+                    and not _active_run.pause_requested)
+
+    def execute(self, context):
+        _active_run.request_pause()
+        settings = context.window_manager.rendercue
+        settings.pause_requested = True
+        _tag_redraw(context)
+        self.report({'INFO'}, "Pausing after this video" if settings.current_job_is_video
+                    else "Pausing after the current frame")
+        return {'FINISHED'}
+
 
 class RENDERCUE_OT_resume_render(_RunMonitor, bpy.types.Operator):
     """Continue the last stopped render of this file"""
@@ -366,7 +405,7 @@ def _show_summary():
     return None
 
 
-_CLASSES = (RENDERCUE_OT_batch_render, RENDERCUE_OT_resume_render)
+_CLASSES = (RENDERCUE_OT_batch_render, RENDERCUE_OT_pause_render, RENDERCUE_OT_resume_render)
 
 
 def register():

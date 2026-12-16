@@ -1,6 +1,6 @@
 # RenderCue 2.0 Plan: Minimal, Solid, User-Centered
 
-Status: **In progress** · December 2026 · M0, M1 and the snapshot are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
+Status: **In progress** · December 2026 · M0, M1, the snapshot, the status bar and Pause are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
 
 ## 1. Why a reset
 
@@ -70,8 +70,8 @@ Everything in 2.0 must serve that sentence. Anything else waits.
 | **Resume** | Overwrite off → existing frames are skipped. *(Already built.)* |
 | **GPU** | Background process uses the session's Cycles device settings. *(Already built.)* |
 | **Snapshot** | Render saves the file as it is in memory to a hidden copy next to the .blend, and every job renders that copy. Unsaved changes are included; later edits never leak in. *(Built: `snapshot.py`.)* |
-| **Run** | Render, Pause, Stop, Resume. Blender stays responsive. One process per job; the queue continues past failures. Pause stops after the current frame; Resume continues with the same snapshot and keeps finished frames, also after Blender was closed. "Start Over With Your Changes" renders the current file. *(Stop and Resume built; Pause = stop after the frame, next.)* |
-| **Status** | Blender's status bar, in every workspace, while a render runs: job and frame progress, time left, "file as of 14:32", Pause and Stop. A notice when the file is saved during a render. |
+| **Run** | Render, Pause, Stop, Resume. Blender stays responsive. One process per job; the queue continues past failures. Pause stops after the current frame is written (a video job finishes its file first); Resume continues with the same snapshot and keeps finished frames, also after Blender was closed. "Start Over With Your Changes" renders the current file. *(Built.)* |
+| **Status** | Blender's status bar, in every workspace, while a render runs: job and progress, time left, "file as of 14:32", Pause and Stop. A paused render stays there with Resume; a stopped one is offered in the panel only. A notice when the file is saved during a render. *(Built.)* |
 | **Pre-flight check** | One validation function, shown in the confirm dialog: blocking errors vs warnings (no camera, output clash, unwritable folder, GPU unavailable, file never saved). |
 | **Results** | Per job: status icon, reason on failure, frames done / skipped / failed, time. Buttons: open output folder, open log. |
 | **Finish notice** | One desktop notification when the queue ends (Windows / macOS / Linux). |
@@ -156,7 +156,7 @@ small, tested addition in `compat.py`, `paths.py` or a new job type, never in th
 | **M0 Safety net** ✅ | `tests/` harness with bpy; CI matrix (4.5 LTS, latest); tests for the behaviour already fixed (video, GPU snapshot, scene paths, skip existing, collisions, failure reporting) plus pipeline fixtures | CI green on both versions; every bug from §1 has a test |
 | **M1 Core rebuild** ✅ | `worker.py` (per-job process, Render Animation), `runner.py`, `jobs.py`, `checks.py` (content-aware), `storage.py` (schema 2, reads 1.x); queue continues past failures; run folder with status and logs | Headless end-to-end test: a queue with a deliberately failing job finishes the others and reports the reason |
 | **M1.5 Snapshot and resume** ✅ | `snapshot.py`; Resume after Stop or after closing Blender; "Start Over With Your Changes"; no more auto-save of the user's file; minimum Blender 4.5 | Test: stop partway, edit and save the file, resume; every frame matches the original file |
-| **M1.6 Status bar and Pause** | Status bar indicator in every workspace (progress, time left, "file as of", Pause, Stop); Pause = stop after the current frame; notice when the file is saved during a render | A user can tell a render is running, and from which file, without opening RenderCue |
+| **M1.6 Status bar and Pause** ✅ | Status bar indicator in every workspace (progress, time left, "file as of", Pause, Stop); Pause = stop after the current frame; notice when the file is saved during a render | A user can tell a render is running, and from which file, without opening RenderCue |
 | **M2 Minimal UI and profiles** | One panel in Properties → Output; Render menu entry; job row = scene + profile; Preview / Draft / Final profiles with Blender's preset + / −; "(modified)" with reset; per-profile output folders; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
 | **M3 Release 2.0** | README rewritten around the one job to be done, migration notes, extension listing, replies to reviewers | Published; no "silent failure" reports for 4 weeks |
 

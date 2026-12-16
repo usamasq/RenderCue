@@ -235,6 +235,13 @@ class RenderCuePanelMixin:
         controls = box.row(align=True)
         controls.scale_y = 1.5
         
+        if settings.pause_requested:
+            controls.label(text="Pausing after this video..." if settings.current_job_is_video
+                           else "Pausing after the current frame...",
+                           icon=version_compat.get_icon('PAUSE'))
+        else:
+            controls.operator("rendercue.pause_render", icon=version_compat.get_icon('PAUSE'),
+                              text="Pause")
         controls.operator("rendercue.stop_render", icon=version_compat.get_icon('CANCEL'), text="Stop")
     
     def draw_queue_preview(self, layout, settings, context):
@@ -935,7 +942,8 @@ class RenderCuePanelMixin:
         # Start / Resume
         if settings.resume_run_dir:
             box = layout.box()
-            box.label(text=f"Stopped render: {settings.resume_label}",
+            what = "Paused" if settings.resume_paused else "Stopped"
+            box.label(text=f"{what} render: {settings.resume_label}",
                       icon=version_compat.get_icon('PAUSE'))
             row = box.row()
             row.scale_y = 2.0
@@ -1065,6 +1073,8 @@ class RENDER_PT_render_cue_dashboard(RenderCuePanelMixin, bpy.types.Panel):
                 icon = 'ERROR'
             elif settings.last_render_status == 'CANCELLED':
                 icon = 'CANCEL'
+            elif settings.last_render_status == 'PAUSED':
+                icon = 'PAUSE'
             
             row = box.row()
             row.label(text=settings.last_render_message, icon=version_compat.get_icon(icon))
@@ -1088,32 +1098,64 @@ class VIEW3D_PT_render_cue(RenderCuePanelMixin, bpy.types.Panel):
         # Use the same draw method from the mixin
         RenderCuePanelMixin.draw(self, context)
 
+def status_bar_text(settings):
+    """One short line for Blender's status bar while a render runs."""
+    if settings.pause_requested:
+        return ("RenderCue: pausing after this video..." if settings.current_job_is_video
+                else "RenderCue: pausing after the current frame...")
+    parts = [f"RenderCue  Job {settings.current_job_index + 1}/{settings.total_jobs_count}"]
+    if settings.total_frames_to_render > 0:
+        pct = 100 * settings.finished_frames_count / settings.total_frames_to_render
+        parts.append(f"{pct:.0f}%")
+    if settings.etr and settings.etr != "--:--":
+        parts.append(f"{settings.etr} left")
+    if settings.snapshot_label:
+        parts.append(f"file as of {settings.snapshot_label}")
+    return " \u00b7 ".join(parts)
+
+
 def draw_status_bar(self, context):
-    """Draw RenderCue status in the Blender status bar."""
-    settings = context.window_manager.rendercue
-    
+    """RenderCue in Blender's status bar, visible in every workspace.
+
+    Rendering: progress, time left, which version of the file, Pause, Stop.
+    Paused: a reminder with Resume. Finished: the result, for a few seconds.
+    """
+    settings = getattr(context.window_manager, "rendercue", None)
+    if settings is None:
+        return
+    layout = self.layout
+
     if settings.is_rendering:
-        self.layout.label(text=f"RenderCue: {settings.progress_message} | ETR: {settings.etr}", icon=version_compat.get_icon('RENDER_ANIMATION'))
-    else:
-        # Check for completion message
-        try:
-            # We need to access preferences safely
-            addon_name = __package__ if __package__ else "RenderCue"
-            if addon_name in context.preferences.addons:
-                prefs = context.preferences.addons[addon_name].preferences
-                
-                if prefs.show_completion_statusbar and settings.completion_statusbar_timestamp > 0:
-                    import time
-                    elapsed = time.time() - settings.completion_statusbar_timestamp
-                    if elapsed < prefs.statusbar_display_seconds:
-                        # Show completion message
-                        icon = 'CHECKMARK' if settings.summary_failed_jobs == 0 else 'ERROR'
-                        msg = f"RenderCue: Completed {settings.summary_successful_jobs}/{settings.summary_total_jobs} jobs ({settings.summary_total_frames} frames) in {settings.summary_render_time}"
-                        if settings.summary_failed_jobs > 0:
-                            msg += f" | {settings.summary_failed_jobs} Failed"
-                        self.layout.label(text=msg, icon=version_compat.get_icon(icon))
-        except Exception:
-            pass # Fail silently in status bar draw
+        row = layout.row(align=True)
+        row.label(text=status_bar_text(settings),
+                  icon=version_compat.get_icon('PAUSE' if settings.pause_requested
+                                               else 'RENDER_ANIMATION'))
+        if not settings.pause_requested:
+            row.operator("rendercue.pause_render", text="", icon=version_compat.get_icon('PAUSE'))
+        row.operator("rendercue.stop_render", text="", icon=version_compat.get_icon('CANCEL'))
+        return
+
+    if settings.resume_run_dir and settings.resume_paused:
+        row = layout.row(align=True)
+        row.label(text=f"RenderCue paused: {settings.resume_label}",
+                  icon=version_compat.get_icon('PAUSE'))
+        row.operator("rendercue.resume_render", text="Resume", icon=version_compat.get_icon('PLAY'))
+        return
+
+    # The result of the last render, for a few seconds
+    try:
+        prefs = context.preferences.addons[__package__].preferences
+    except (KeyError, AttributeError):
+        return
+    if not (prefs.show_completion_statusbar and settings.completion_statusbar_timestamp > 0):
+        return
+    if time.time() - settings.completion_statusbar_timestamp >= prefs.statusbar_display_seconds:
+        return
+    icons = {'SUCCESS': 'CHECKMARK', 'FAILED': 'ERROR', 'CANCELLED': 'CANCEL', 'PAUSED': 'PAUSE'}
+    icon = icons.get(settings.last_render_status, 'INFO')
+    layout.label(text=f"RenderCue: {settings.last_render_message}",
+                 icon=version_compat.get_icon(icon))
+
 
 def register():
     bpy.utils.register_class(RENDER_UL_render_cue_jobs)

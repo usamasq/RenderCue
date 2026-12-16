@@ -148,3 +148,61 @@ def test_no_resume_without_the_snapshot(workdir):
     blend = os.path.join(workdir, "a.blend")
     _fake_run(runs, "r", blend, os.path.join(workdir, ".a.rendercue.blend"), ["CANCELLED"], 1)
     assert runner.find_resumable(runs, blend) is None
+
+
+# --- Pause -------------------------------------------------------------------------
+
+def _run_until(run, condition, timeout=300):
+    deadline = time.time() + timeout
+    while run.poll() and not condition() and time.time() < deadline:
+        time.sleep(0.05)
+
+
+def test_pause_stops_after_a_complete_frame_and_resume_finishes(project):
+    project.scene("Shot", output="//seq/f_####", frames=(1, 60))
+    project.save()
+    snap = snapshot.create(project.blend)
+    runs = os.path.join(project.root, "runs")
+    run_dir = os.path.join(runs, "r1")
+    run = runner.QueueRun(snap, [spec(project, "Shot")], run_dir, _cmd(),
+                          source=project.blend, snapshot_time=time.time())
+    run.start()
+    _run_until(run, lambda: run.jobs[0]["frames_done"] >= 3)
+    assert not run.finished, "rendered everything before it could be paused"
+    run.request_pause()
+    _run_until(run, lambda: False)  # until the worker has paused
+
+    job = run.jobs[0]
+    assert run.finished and run.paused
+    assert job["state"] == runner.PAUSED, job["reason"]
+    assert job["reason"].startswith("Paused after frame")
+    written = project.files("seq")
+    assert 3 <= len(written) < 60
+    # Every frame on disk is complete
+    assert {_png_size(os.path.join(project.root, "seq", f)) for f in written} == {(16, 16)}
+    assert not os.path.exists(os.path.join(run_dir, runner.PAUSE_FILE))
+    assert runner.find_resumable(runs, project.blend) == run_dir
+    assert runner.read_run(run_dir)["paused"] is True
+
+    job = runner.QueueRun.resume(run_dir, _cmd()).run_blocking(timeout=600)[0]
+    assert job["state"] == runner.DONE, job["reason"]
+    assert len(project.files("seq")) == 60
+    # Nothing on disk was thrown away: every paused frame was kept
+    assert job["frames_skipped"] == len(written)
+
+
+def test_pause_during_a_video_finishes_the_video_first(project):
+    edit = project.scene("Edit", output="//video/edit_", frames=(1, 5))
+    project.video(edit)
+    project.scene("Shot", output="//seq/f_####", frames=(1, 2))
+    project.save()
+    run = runner.QueueRun(project.blend, [spec(project, "Edit", 1), spec(project, "Shot", 2)],
+                          os.path.join(project.root, "_run"), _cmd())
+    run.start()
+    run.request_pause()
+    _run_until(run, lambda: False)
+    assert run.paused
+    assert run.jobs[0]["state"] == runner.DONE, run.jobs[0]["reason"]
+    assert len(project.files("video")) == 1
+    assert run.jobs[1]["state"] == runner.PENDING
+    assert project.files("seq") == []

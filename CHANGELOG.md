@@ -9,7 +9,9 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 ### Added
 
 - **Renders the file as it is when you press Render**: RenderCue saves a snapshot of the file, unsaved changes included, and every job renders it. Edits you make while it renders, even saved ones, are used by the next render instead of changing the remaining frames. The panel shows which version is rendering.
-- **Resume**: After Stop, or after Blender was closed during a render, **Resume** continues with the same snapshot. Finished jobs and frames are kept, and the frame that was being written when it stopped is rendered again. **Start Over With Your Changes** starts a new render from the current file.
+- **Status bar**: While a render runs, Blender's status bar shows the job, progress, time left and which version of the file is rendering, with Pause and Stop, in every workspace. A paused render stays in the status bar with a Resume button.
+- **Pause**: Pauses after the frame being rendered is written, so no frame is lost or cut off. A video job finishes its file first. Resume continues with the same file.
+- **Resume**: After Pause or Stop, or after Blender was closed during a render, **Resume** continues with the same snapshot. Finished jobs and frames are kept, and the frame that was being written when it stopped is rendered again. **Start Over With Your Changes** starts a new render from the current file.
 
 ### Changed
 
@@ -24,7 +26,6 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 
 ### Removed
 
-- **Pause / Resume**: Use Stop, and with Overwrite off, render again to continue where it stopped.
 - The "Renumber frame step output" preference.
 
 ### Developer

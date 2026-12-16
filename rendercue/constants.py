@@ -19,4 +19,5 @@ UI_STATUS_ICONS = {
     'COMPLETED': 'CHECKMARK',
     'FAILED': 'ERROR',
     'CANCELLED': 'CANCEL',
+    'PAUSED': 'PAUSE',
 }

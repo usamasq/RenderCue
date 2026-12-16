@@ -205,3 +205,80 @@ def test_panel_icons_exist(project, addon):
     used = set(re.findall(r"get_icon\('([A-Z0-9_]+)'\)", src))
     missing = sorted(i for i in used if version_compat.get_icon(i) not in known)
     assert not missing, missing
+
+
+# --- Status bar ------------------------------------------------------------------------
+
+class _FakeLayout:
+    """Records what a draw function puts in the layout (UILayout can't be made here)."""
+
+    def __init__(self):
+        self.items = []
+
+    def row(self, **_):
+        return self
+
+    def label(self, text="", icon='NONE'):
+        self.items.append(("label", text, icon))
+
+    def operator(self, idname, text="", icon='NONE'):
+        self.items.append(("op", idname, text))
+
+
+def _draw_status_bar():
+    from rendercue import ui
+
+    class Header:
+        layout = _FakeLayout()
+    ui.draw_status_bar(Header, bpy.context)
+    return Header.layout.items
+
+
+def test_status_bar_while_rendering_shows_progress_file_and_controls(project, addon):
+    addon.is_rendering = True
+    addon.current_job_index, addon.total_jobs_count = 1, 5
+    addon.finished_frames_count, addon.total_frames_to_render = 25, 100
+    addon.etr, addon.snapshot_label = "14m 0s", "14:32"
+    items = _draw_status_bar()
+    text = items[0][1]
+    assert "Job 2/5" in text and "25%" in text and "14m 0s left" in text and "file as of 14:32" in text
+    ops = [i[1] for i in items if i[0] == "op"]
+    assert ops == ["rendercue.pause_render", "rendercue.stop_render"]
+
+    addon.pause_requested = True
+    items = _draw_status_bar()
+    assert "pausing after the current frame" in items[0][1]
+    assert [i[1] for i in items if i[0] == "op"] == ["rendercue.stop_render"]
+    addon.current_job_is_video = True
+    assert "pausing after this video" in _draw_status_bar()[0][1]
+
+
+def test_status_bar_reminds_of_a_paused_render(project, addon):
+    addon.resume_run_dir, addon.resume_paused = "/some/run", True
+    addon.resume_label = "2 of 5 job(s) done, file as of 14:32"
+    items = _draw_status_bar()
+    assert items[0][1].startswith("RenderCue paused: 2 of 5")
+    assert ("op", "rendercue.resume_render", "Resume") in items
+    # A stopped (not paused) render is offered in the panel only
+    addon.resume_paused = False
+    assert _draw_status_bar() == []
+
+
+def test_pause_button_requests_a_pause_once(project, addon, workdir):
+    from rendercue import render
+    s = {"id": "job-01", "scene": "A", "frame_start": 1, "frame_end": 10}
+    run = runner.QueueRun("x.blend", [s], os.path.join(workdir, "run"),
+                          runner.python_module_command())
+    run.jobs[0]["state"] = runner.RUNNING  # as if its worker were rendering
+    run.current = 0
+    os.makedirs(run.run_dir)
+    render._active_run = run
+    try:
+        assert bpy.ops.rendercue.pause_render.poll()
+        assert bpy.ops.rendercue.pause_render() == {'FINISHED'}
+        assert run.pause_requested and addon.pause_requested
+        assert os.path.exists(os.path.join(run.run_dir, runner.PAUSE_FILE))
+        assert not bpy.ops.rendercue.pause_render.poll()  # already pausing
+    finally:
+        render._active_run = None
+    assert not bpy.ops.rendercue.pause_render.poll()  # nothing rendering

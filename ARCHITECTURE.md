@@ -35,7 +35,9 @@ Every render creates `<extension user dir>/runs/<timestamp>_<blend>/` containing
 
 **Resume:** `runner.find_resumable()` returns the newest run of a file if it was stopped or cut off and its snapshot still exists. `QueueRun.resume()` keeps finished jobs and runs the rest again with `"resume"` in the spec. The worker then turns Overwrite off, so frames on disk are kept, and removes the frame that was rendering when the run stopped if that run wrote it (it may be incomplete). Only the newest run counts, because a new render replaces the snapshot.
 
-Job states: `PENDING`, `RUNNING`, `DONE`, `DONE_WITH_SKIPS` (existing frames kept because Overwrite is off), `FAILED`, `CANCELLED`.
+Job states: `PENDING`, `RUNNING`, `DONE`, `DONE_WITH_SKIPS` (existing frames kept because Overwrite is off), `FAILED`, `CANCELLED`, `PAUSED`.
+
+**Pause:** `QueueRun.request_pause()` creates a `PAUSE` file in the run folder. The worker checks for it in Blender's `render_write` handler (right after a frame is written) and in `render_pre`, then exits with state `PAUSED`. No frame is cut off. Video jobs ignore it and finish their file, and the runner starts no further job. After every written frame the worker clears `current_frame` in its status, so a Stop between frames never makes Resume delete a complete frame.
 
 ## Rules
 

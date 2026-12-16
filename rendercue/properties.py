@@ -448,6 +448,7 @@ class RenderCueJob(bpy.types.PropertyGroup):
             ('COMPLETED', "Completed", "Job finished successfully", 'CHECKMARK', 2),
             ('FAILED', "Failed", "Job failed with an error", 'ERROR', 3),
             ('CANCELLED', "Cancelled", "Job was cancelled", 'PANEL_CLOSE', 4),
+            ('PAUSED', "Paused", "Job was paused; Resume continues it", 'PAUSE', 5),
         ],
         default='PENDING',
         description="Current status of this render job",
@@ -554,8 +555,15 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         options={'SKIP_SAVE'}
     )
 
-    is_paused: bpy.props.BoolProperty(
-        name="Is Paused",
+    pause_requested: bpy.props.BoolProperty(
+        name="Pause Requested",
+        description="Pausing after the frame being rendered",
+        default=False,
+        options={'SKIP_SAVE'}
+    )
+
+    current_job_is_video: bpy.props.BoolProperty(
+        name="Current Job Is Video",
         default=False,
         options={'SKIP_SAVE'}
     )
@@ -588,6 +596,13 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         options={'SKIP_SAVE'}
     )
 
+    resume_paused: bpy.props.BoolProperty(
+        name="Resumable Run Was Paused",
+        description="The resumable render was paused (not stopped)",
+        default=False,
+        options={'SKIP_SAVE'}
+    )
+
     resume_label: bpy.props.StringProperty(
         name="Resume Label",
         default="",
@@ -603,12 +618,6 @@ class RenderCueSettings(bpy.types.PropertyGroup):
     total_jobs_count: bpy.props.IntProperty(
         name="Total Jobs",
         default=0,
-        options={'SKIP_SAVE'}
-    )
-    
-    paused_duration: bpy.props.FloatProperty(
-        name="Paused Duration",
-        default=0.0,
         options={'SKIP_SAVE'}
     )
     
@@ -665,7 +674,8 @@ class RenderCueSettings(bpy.types.PropertyGroup):
             ('NONE', "None", ""),
             ('SUCCESS', "Success", ""),
             ('FAILED', "Failed", ""),
-            ('CANCELLED', "Cancelled", "")
+            ('CANCELLED', "Cancelled", ""),
+            ('PAUSED', "Paused", "")
         ],
         default='NONE',
         options={'SKIP_SAVE'}

@@ -13,6 +13,11 @@ timer, and tests call run_blocking(). Every run gets its own folder:
 Every job renders the run's snapshot (see snapshot.py), so a stopped run can
 be resumed later with exactly the same file: QueueRun.resume(run_dir, ...).
 
+Pause: request_pause() creates a PAUSE file in the run folder. The worker
+checks for it after each frame is written and exits cleanly (state PAUSED),
+so no frame is lost or cut off. A video job finishes its file first. The
+runner then starts no further job until the run is resumed.
+
 Rules (docs/PLAN.md): one process per job, the queue keeps going when a job
 fails, and every job ends with an explicit state and reason.
 """
@@ -31,10 +36,13 @@ DONE = "DONE"
 DONE_WITH_SKIPS = "DONE_WITH_SKIPS"
 FAILED = "FAILED"
 CANCELLED = "CANCELLED"
-FINAL_STATES = {DONE, DONE_WITH_SKIPS, FAILED, CANCELLED}
+PAUSED = "PAUSED"
+FINAL_STATES = {DONE, DONE_WITH_SKIPS, FAILED, CANCELLED, PAUSED}
 FINISHED_OK = {DONE, DONE_WITH_SKIPS}
 # A run with a job in one of these states did not get to the end of the queue
-INTERRUPTED_STATES = {PENDING, RUNNING, CANCELLED}
+INTERRUPTED_STATES = {PENDING, RUNNING, CANCELLED, PAUSED}
+
+PAUSE_FILE = "PAUSE"  # in the run folder; the worker looks for it
 
 
 def blender_command(blender_binary):
@@ -93,7 +101,7 @@ class QueueRun:
             "id": s["id"], "label": s.get("label", s["id"]), "index": s.get("index", n),
             "scene": s.get("scene", ""), "state": PENDING, "reason": "", "warnings": [],
             "frames_total": len(range(s["frame_start"], s["frame_end"] + 1, s.get("frame_step", 1))),
-            "frames_done": 0, "frames_skipped": 0,
+            "frames_done": 0, "frames_skipped": 0, "is_movie": False,
             "average_frame_seconds": 0.0, "output_dir": s.get("output_dir", ""),
             "log": os.path.join(run_dir, f"{s['id']}.log"),
             "started_at": None, "ended_at": None,
@@ -102,6 +110,8 @@ class QueueRun:
         self._proc = None
         self._log_file = None
         self.cancelled = False
+        self.pause_requested = False
+        self.paused = False
         self.started_at = None
         self.ended_at = None
 
@@ -141,6 +151,7 @@ class QueueRun:
 
     def start(self):
         os.makedirs(self.run_dir, exist_ok=True)
+        self._clear_pause_file()
         for spec in self.specs:
             with open(self._path(spec["id"], ".json"), "w", encoding="utf-8") as f:
                 json.dump(spec, f, indent=2)
@@ -160,7 +171,8 @@ class QueueRun:
         job = self.jobs[self.current]
         status = _read_json(self._path(job["id"], ".status.json"))
         if status:
-            for key in ("frames_done", "frames_skipped", "average_frame_seconds", "warnings"):
+            for key in ("frames_done", "frames_skipped", "average_frame_seconds", "warnings",
+                        "is_movie"):
                 if key in status:
                     job[key] = status[key]
         code = self._proc.poll()
@@ -170,6 +182,18 @@ class QueueRun:
         self._start_next()
         self._save_summary()
         return not self.finished
+
+    def request_pause(self):
+        """Pause after the frame being rendered (a video job: after its file)."""
+        if self.finished or self.pause_requested:
+            return
+        self.pause_requested = True
+        try:
+            with open(os.path.join(self.run_dir, PAUSE_FILE), "w") as f:
+                f.write("pause\n")
+        except OSError:
+            pass  # the runner still stops before the next job
+        self._save_summary()
 
     def cancel(self):
         """Stop the running job and mark everything left as cancelled."""
@@ -217,6 +241,7 @@ class QueueRun:
             "failed": sum(1 for j in self.jobs if j["state"] == FAILED),
             "done": sum(1 for j in self.jobs if j["state"] in FINISHED_OK),
             "cancelled": sum(1 for j in self.jobs if j["state"] == CANCELLED),
+            "paused": sum(1 for j in self.jobs if j["state"] == PAUSED),
         }
 
     # --- internals --------------------------------------------------------
@@ -226,11 +251,19 @@ class QueueRun:
 
     def _start_next(self):
         self.current += 1
+        if self.pause_requested and not self.finished:
+            # Paused: leave the remaining jobs pending for Resume
+            if any(j["state"] not in FINAL_STATES for j in self.jobs[self.current:]):
+                self.paused = True
+            self.current = len(self.jobs)
         # A resumed run keeps the jobs that already finished
         while not self.finished and self.jobs[self.current]["state"] in FINISHED_OK:
             self.current += 1
         if self.finished:
             self.ended_at = time.time()
+            if any(j["state"] == PAUSED for j in self.jobs):
+                self.paused = True
+            self._clear_pause_file()
             return
         job, spec = self.jobs[self.current], self.specs[self.current]
         cmd = self.command_builder(self.blend_path, self._path(spec["id"], ".json"),
@@ -272,6 +305,12 @@ class QueueRun:
             job["state"] = FAILED
             job["reason"] = f"Blender exited with code {exit_code} after rendering"
 
+    def _clear_pause_file(self):
+        try:
+            os.remove(os.path.join(self.run_dir, PAUSE_FILE))
+        except OSError:
+            pass
+
     def _close_log(self):
         if self._log_file:
             try:
@@ -283,6 +322,7 @@ class QueueRun:
     def _save_summary(self):
         data = {"blend": self.blend_path, "source": self.source,
                 "snapshot_time": self.snapshot_time, "resumed": self.resumed,
+                "paused": self.paused,
                 "started_at": self.started_at,
                 "ended_at": self.ended_at, "cancelled": self.cancelled,
                 "jobs": self.jobs, "totals": self.counts()}

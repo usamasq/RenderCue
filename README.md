@@ -27,7 +27,8 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5
 - **Smart Validation**: Inline warnings alert you to potential issues (e.g., missing cameras) before you render.
 - **Renders what you see, and nothing you change later**: Pressing Render captures the file as it is, unsaved changes included. You can keep working, and even save, while it renders: your changes are used by the next render, never halfway through this one.
 - **Keeps going on failure**: If a job fails, the queue moves on to the next one. The job shows the reason, and **Log** opens that job's full render log.
-- **Stop and Resume**: Stop at any time, even by closing Blender. **Resume** continues where it stopped with the same version of the file, keeping finished frames. **Start Over With Your Changes** renders again with the file as it is now.
+- **Always know it's rendering**: Blender's status bar shows the job, progress, time left and which version of the file is rendering, with Pause and Stop buttons, in every workspace.
+- **Pause, Stop and Resume**: **Pause** waits until the frame being rendered is written, so nothing is lost (a video job finishes its file first). **Stop** ends right away, even by closing Blender. **Resume** continues either one with the same version of the file, keeping finished frames. **Start Over With Your Changes** renders again with the file as it is now.
 - **Presets System**: Save your entire queue configuration to a JSON file to load later, or share between files.
 - **Notifications**:
   - **Desktop Notifications**: Native notifications on Windows, macOS and Linux when the queue finishes.
