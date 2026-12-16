@@ -15,6 +15,7 @@ from .properties import get_available_renderers
 from . import ui_helpers
 from . import paths
 from . import checks
+from . import profiles
 from . import version_compat
 
 class RENDERCUE_OT_add_job(bpy.types.Operator):
@@ -437,10 +438,10 @@ class RENDERCUE_OT_validate_queue(bpy.types.Operator):
         return {'FINISHED'}
 
 class RENDERCUE_OT_save_preset(bpy.types.Operator):
-    """Save the current queue configuration to a JSON preset file."""
+    """Save the queue to a file, to use it in another .blend file."""
     bl_idname = "rendercue.save_preset"
-    bl_label = "Save Preset"
-    bl_description = "Save the current queue configuration (jobs and overrides) to a JSON preset file"
+    bl_label = "Save Queue to File"
+    bl_description = "Save the queue (jobs and their settings) to a JSON file, to use it in another .blend file"
     
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
     filter_glob: bpy.props.StringProperty(default="*.json", options={'HIDDEN'})
@@ -464,10 +465,10 @@ class RENDERCUE_OT_save_preset(bpy.types.Operator):
         return {'FINISHED'}
 
 class RENDERCUE_OT_load_preset(bpy.types.Operator):
-    """Load a queue configuration from a JSON preset file."""
+    """Load a queue saved to a file."""
     bl_idname = "rendercue.load_preset"
-    bl_label = "Load Preset"
-    bl_description = "Load a queue configuration from a saved JSON preset file (replaces current queue)"
+    bl_label = "Load Queue from File"
+    bl_description = "Load a queue saved to a JSON file (replaces the current queue)"
     
     filepath: bpy.props.StringProperty(subtype="FILE_PATH")
     filter_glob: bpy.props.StringProperty(default="*.json", options={'HIDDEN'})
@@ -485,62 +486,6 @@ class RENDERCUE_OT_load_preset(bpy.types.Operator):
             self.report({'ERROR'}, f"Could not load queue: {e}")
             return {'CANCELLED'}
         self.report({'INFO'}, f"Loaded {count} job(s)")
-        return {'FINISHED'}
-
-class RENDERCUE_OT_quick_preset(bpy.types.Operator):
-    """Apply a quick quality preset to all jobs."""
-    bl_idname = "rendercue.quick_preset"
-    bl_label = "Quick Preset"
-    bl_description = "Apply a quick quality preset to all jobs"
-    
-    preset_type: bpy.props.EnumProperty(
-        items=[
-            ('DRAFT', "Draft (50%, Low Samples)", "Fast render for checking animation"),
-            ('PRODUCTION', "Production (100%, High Samples)", "Final quality render")
-        ]
-    )
-    
-    def execute(self, context):
-        """Execute the operator."""
-        settings = context.window_manager.rendercue
-        
-        if not settings.jobs:
-            self.report({'WARNING'}, "Queue is empty")
-            return {'CANCELLED'}
-            
-        for job in settings.jobs:
-            if self.preset_type == 'DRAFT':
-                # Resolution
-                job.override_resolution = True
-                job.resolution_scale = 50
-                # Samples
-                job.override_samples = True
-                job.samples = 32
-                # Frame Step (Render every 2nd frame)
-                job.override_frame_step = True
-                job.frame_step = 2
-                # Disable Denoising (Faster)
-                job.override_denoising = True
-                job.use_denoising = False
-                
-            elif self.preset_type == 'PRODUCTION':
-                # Resolution
-                job.override_resolution = True
-                job.resolution_scale = 100
-                # Samples
-                job.override_samples = True
-                job.samples = 512 # Increased for production
-                # Frame Step (All frames)
-                job.override_frame_step = True
-                job.frame_step = 1
-                # Enable Denoising
-                job.override_denoising = True
-                job.use_denoising = True
-                # Use GPU if possible
-                job.override_device = True
-                job.device = 'GPU'
-                
-        self.report({'INFO'}, f"Applied '{self.preset_type}' preset to all jobs")
         return {'FINISHED'}
 
 class RENDERCUE_OT_switch_to_job_scene(bpy.types.Operator):
@@ -591,6 +536,115 @@ class RENDERCUE_OT_stop_render(bpy.types.Operator):
     def execute(self, context):
         context.window_manager.rendercue.stop_requested = True
         self.report({'INFO'}, "Stopping render...")
+        return {'FINISHED'}
+
+
+def _active_job(context):
+    settings = context.window_manager.rendercue
+    if 0 <= settings.active_job_index < len(settings.jobs):
+        return settings.jobs[settings.active_job_index]
+    return None
+
+
+class RENDERCUE_OT_set_profile(bpy.types.Operator):
+    """Use a render profile for the selected job"""
+    bl_idname = "rendercue.set_profile"
+    bl_label = "Set Profile"
+    bl_description = "Use this render profile. The job's own quality edits are cleared"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    name: bpy.props.StringProperty()
+    all_jobs: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, props):
+        if props.all_jobs:
+            return f"Use '{props.name}' for every job in the queue"
+        return profiles.describe(profiles.get(props.name))
+
+    def execute(self, context):
+        if profiles.get(self.name) is None:
+            self.report({'ERROR'}, f"Profile '{self.name}' not found")
+            return {'CANCELLED'}
+        settings = context.window_manager.rendercue
+        targets = list(settings.jobs) if self.all_jobs else [_active_job(context)]
+        for job in targets:
+            if job is not None:
+                profiles.apply(job, self.name)
+        return {'FINISHED'}
+
+
+class RENDERCUE_OT_reset_profile(bpy.types.Operator):
+    """Undo this job's quality edits and use its profile as it is"""
+    bl_idname = "rendercue.reset_profile"
+    bl_label = "Reset to Profile"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        job = _active_job(context)
+        return job is not None and profiles.is_modified(job)
+
+    def execute(self, context):
+        profiles.reset(_active_job(context))
+        return {'FINISHED'}
+
+
+class RENDERCUE_OT_add_profile(bpy.types.Operator):
+    """Save the selected job's quality settings as a new profile"""
+    bl_idname = "rendercue.add_profile"
+    bl_label = "Add Profile"
+    bl_description = ("Save the selected job's quality settings as a profile you can use "
+                      "in every file")
+
+    name: bpy.props.StringProperty(name="Name", default="My Profile")
+
+    @classmethod
+    def poll(cls, context):
+        job = _active_job(context)
+        return job is not None and profiles.effective(job) is not None
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        job = _active_job(context)
+        try:
+            profiles.save_user(profiles.from_job(job, self.name))
+        except (ValueError, OSError) as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        profiles.apply(job, self.name.strip())
+        self.report({'INFO'}, f"Saved profile '{self.name.strip()}'")
+        return {'FINISHED'}
+
+
+class RENDERCUE_OT_remove_profile(bpy.types.Operator):
+    """Remove the selected job's profile (built-in profiles can't be removed)"""
+    bl_idname = "rendercue.remove_profile"
+    bl_label = "Remove Profile"
+    bl_description = "Remove this profile from every file. Jobs that use it switch to Final"
+
+    @classmethod
+    def poll(cls, context):
+        job = _active_job(context)
+        return (job is not None and not profiles.is_builtin(profiles.job_profile_name(job))
+                and profiles.get(profiles.job_profile_name(job)) is not None)
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        name = profiles.job_profile_name(_active_job(context))
+        try:
+            profiles.remove_user(name)
+        except (ValueError, OSError) as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        for job in context.window_manager.rendercue.jobs:
+            if job.profile == name:
+                profiles.apply(job, profiles.FINAL)
+        self.report({'INFO'}, f"Removed profile '{name}'")
         return {'FINISHED'}
 
 
@@ -871,6 +925,10 @@ class RENDERCUE_OT_load_data(bpy.types.Operator):
         return {'FINISHED'}
 
 classes = (
+    RENDERCUE_OT_set_profile,
+    RENDERCUE_OT_reset_profile,
+    RENDERCUE_OT_add_profile,
+    RENDERCUE_OT_remove_profile,
     RENDERCUE_OT_add_job,
     RENDERCUE_OT_remove_job,
     RENDERCUE_OT_move_job,
@@ -883,7 +941,6 @@ classes = (
     RENDERCUE_OT_validate_queue,
     RENDERCUE_OT_save_preset,
     RENDERCUE_OT_load_preset,
-    RENDERCUE_OT_quick_preset,
     RENDERCUE_OT_switch_to_job_scene,
     RENDERCUE_OT_stop_render,
     RENDERCUE_OT_open_job_log,

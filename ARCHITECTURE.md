@@ -15,6 +15,7 @@ The queue lives in the open Blender session. When you press Render, RenderCue sa
 | `runner.py` | no | `QueueRun`: runs the specs one process at a time, writes `job-NN.json`, `job-NN.log` and `run.json` into the run folder, maps crashes to FAILED with the last error line, and supports cancel. |
 | `checks.py` | yes | Pre-render checks returning `Issue(level, job, message)`. They read the scene's content: VSE and compositor-only scenes need no camera, and unbaked simulations produce a warning. Validate Queue, the render dialog and the inline list warnings all use these checks. |
 | `snapshot.py` | yes | Saves the file, as it is in memory, to a hidden `.<name>.rendercue.blend` next to the .blend, and deletes it when the run is done. It must sit in the same folder: a copy saved elsewhere keeps `//` output, bake and File Output paths, which would then point to the wrong folder. |
+| `profiles.py` | partly | Render profiles (Preview / Draft / Final + user profiles in `profiles.json` in the add-on's user folder). A job stores only its profile name; its Resolution, Samples, Denoising and Frame Step settings are edits on top of it. `quality_overrides()` turns the result into worker overrides, leaving out what the engine doesn't have, and drops the frame step for video. Each profile except Final gets its own output subfolder (applied in `paths.resolve_job_output`). |
 | `paths.py` | partly | The single output resolver (Scene Output / Next to Blend / Custom / per-job override), plus collision and permission checks. |
 | `storage.py` | yes | Saves the queue as JSON in the hidden text block `.rendercue_data` and in preset files, with a schema version (`SCHEMA = 2`). Reads 1.x files and refuses newer ones. |
 | `render.py` | yes | The modal operator: builds specs, starts a `QueueRun`, mirrors its state into the UI properties, and shows the summary and notifications at the end. |
@@ -49,6 +50,7 @@ Job states: `PENDING`, `RUNNING`, `DONE`, `DONE_WITH_SKIPS` (existing frames kep
 
 ## Extension points
 
+- **A new quality setting:** add a field to `profiles.FIELDS`, handle it in `profiles.quality_overrides()` and `describe()`, and give the built-in profiles a value if they need one.
 - **A new override:** add the property to `RenderCueJob`, an entry in `jobs._OVERRIDES` (or `_CYCLES_OVERRIDES`), and the UI control. Generic overrides use `{"path": "render.x", "value": v}`. Anything else needs a named handler in `worker.apply_override`.
 - **A new job type:** give the spec a new `type` and dispatch on it in `worker.py`.
 

@@ -14,6 +14,7 @@ import bpy
 
 from . import jobs as job_specs
 from . import paths
+from . import profiles
 from . import snapshot
 from . import version_compat
 
@@ -158,6 +159,11 @@ def check_job(context, job, number):
             out.append(Issue(ERROR, number, f"{label}: Camera '{job.camera.name}' is not in this scene"))
     elif scene.camera is None and scene_needs_camera(scene):
         out.append(Issue(ERROR, number, f"{label}: No active camera"))
+
+    name = profiles.job_profile_name(job)
+    if profiles.get(name) is None:
+        return out + [Issue(ERROR, number, f"{label}: Profile '{name}' no longer exists. "
+                                           f"Choose another profile")]
 
     start, end, step = job_specs.frame_range(job)
     if end < start:

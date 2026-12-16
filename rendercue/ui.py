@@ -21,6 +21,7 @@ from . import ui_helpers
 from . import version_compat
 from . import paths
 from . import checks
+from . import profiles
 
 preview_collections = {}
 
@@ -66,6 +67,12 @@ class RENDER_UL_render_cue_jobs(bpy.types.UIList):
         if not is_valid:
             name_text += " (no camera)"
         row.label(text=name_text, translate=False)
+        profile_text = profiles.label(item)
+        if profile_text != profiles.FINAL:
+            sub = row.row()
+            sub.alignment = 'RIGHT'
+            sub.enabled = False
+            sub.label(text=profile_text.replace(" (modified)", "*"), translate=False)
         
         # 3. Switch Scene Button (quick action)
         op = row.operator("rendercue.switch_to_job_scene", text="", icon=version_compat.get_icon('RESTRICT_VIEW_OFF'))
@@ -391,7 +398,7 @@ class RenderCuePanelMixin:
             btn_text = f"Add All Scenes ({stats['available']})"
             
         row.operator("rendercue.populate_all", icon=version_compat.get_icon('SCENE_DATA'), text=btn_text)
-        row.menu("RENDERCUE_MT_presets_menu", icon=version_compat.get_icon('PRESET'), text="Presets")
+        row.menu("RENDERCUE_MT_presets_menu", icon=version_compat.get_icon('FILE'), text="Queue File")
         
         layout.separator()
         
@@ -530,6 +537,10 @@ class RenderCuePanelMixin:
                 err_row.alert = True
                 err_row.label(text=validation['errors'][0], icon=version_compat.get_icon('ERROR'))
             
+            # === RENDER PROFILE ===
+            layout.separator()
+            draw_profile_row(layout, job)
+
             # === OVERRIDES SECTION (Collapsible) ===
             layout.separator()
             box = layout.box()
@@ -1022,17 +1033,12 @@ class RENDERCUE_MT_job_context_menu(bpy.types.Menu):
         layout.operator("rendercue.remove_job", text="Remove Job", icon=version_compat.get_icon('TRASH'))
 
 class RENDERCUE_MT_presets_menu(bpy.types.Menu):
-    """Menu for RenderCue presets."""
-    bl_label = "Presets"
+    """Save the queue to a file or load one (quality presets are render profiles)."""
+    bl_label = "Queue File"
     bl_idname = "RENDERCUE_MT_presets_menu"
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="Quick Settings")
-        layout.operator("rendercue.quick_preset", text="Draft (50%, Low Samples)").preset_type = 'DRAFT'
-        layout.operator("rendercue.quick_preset", text="Production (100%, High Samples)").preset_type = 'PRODUCTION'
-        layout.separator()
-        layout.label(text="Queue Presets")
         layout.operator("rendercue.save_preset", icon=version_compat.get_icon('FILE_TICK'))
         layout.operator("rendercue.load_preset", icon=version_compat.get_icon('FILE_FOLDER'))
 
@@ -1097,6 +1103,57 @@ class VIEW3D_PT_render_cue(RenderCuePanelMixin, bpy.types.Panel):
     def draw(self, context):
         # Use the same draw method from the mixin
         RenderCuePanelMixin.draw(self, context)
+
+def draw_profile_row(layout, job):
+    """Profile dropdown with Blender-style + / - buttons, and what it does."""
+    box = layout.box()
+    row = box.row(align=True)
+    row.label(text="Profile", icon=version_compat.get_icon('PRESET'))
+    missing = profiles.get(profiles.job_profile_name(job)) is None
+    sub = row.row(align=True)
+    sub.alert = missing
+    sub.menu("RENDERCUE_MT_profiles", text=profiles.label(job))
+    if profiles.is_modified(job):
+        sub.operator("rendercue.reset_profile", text="", icon=version_compat.get_icon('LOOP_BACK'))
+    sub.operator("rendercue.add_profile", text="", icon=version_compat.get_icon('ADD'))
+    sub.operator("rendercue.remove_profile", text="", icon=version_compat.get_icon('REMOVE'))
+
+    info = box.row()
+    info.scale_y = 0.8
+    info.enabled = False
+    text = profiles.describe(profiles.effective(job))
+    folder = profiles.folder_for(profiles.job_profile_name(job))
+    if folder and not missing:
+        text += f"  \u2192  {folder}/"
+    info.label(text=text)
+
+
+class RENDERCUE_MT_profiles(bpy.types.Menu):
+    """Render profiles: quality settings for the selected job."""
+    bl_idname = "RENDERCUE_MT_profiles"
+    bl_label = "Render Profile"
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.window_manager.rendercue
+        current = None
+        if 0 <= settings.active_job_index < len(settings.jobs):
+            current = profiles.job_profile_name(settings.jobs[settings.active_job_index])
+        builtin_done = False
+        for profile in profiles.all_profiles():
+            name = profile["name"]
+            if not profiles.is_builtin(name) and not builtin_done:
+                layout.separator()
+                builtin_done = True
+            icon = 'CHECKMARK' if name == current else 'BLANK1'
+            layout.operator("rendercue.set_profile", text=name,
+                            icon=version_compat.get_icon(icon)).name = name
+        if current and profiles.get(current) is not None and len(settings.jobs) > 1:
+            layout.separator()
+            op = layout.operator("rendercue.set_profile", text=f"Use {current} for All Jobs",
+                                 icon=version_compat.get_icon('DUPLICATE'))
+            op.name, op.all_jobs = current, True
+
 
 def status_bar_text(settings):
     """One short line for Blender's status bar while a render runs."""
@@ -1163,6 +1220,7 @@ def register():
     bpy.utils.register_class(RENDERCUE_MT_apply_to_all_menu)
     bpy.utils.register_class(RENDERCUE_MT_job_context_menu)
     bpy.utils.register_class(RENDERCUE_MT_presets_menu)
+    bpy.utils.register_class(RENDERCUE_MT_profiles)
     bpy.utils.register_class(RENDER_PT_render_cue_dashboard)
     bpy.utils.register_class(VIEW3D_PT_render_cue)
     
@@ -1188,6 +1246,7 @@ def unregister():
     for cls in (
         VIEW3D_PT_render_cue,
         RENDER_PT_render_cue_dashboard,
+        RENDERCUE_MT_profiles,
         RENDERCUE_MT_presets_menu,
         RENDERCUE_MT_job_context_menu,
         RENDERCUE_MT_apply_to_all_menu,

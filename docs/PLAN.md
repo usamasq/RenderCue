@@ -1,6 +1,6 @@
 # RenderCue 2.0 Plan: Minimal, Solid, User-Centered
 
-Status: **In progress** · December 2026 · M0, M1, the snapshot, the status bar and Pause are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
+Status: **In progress** · December 2026 · M0, M1, the snapshot, the status bar, Pause and render profiles are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
 
 ## 1. Why a reset
 
@@ -63,7 +63,7 @@ Everything in 2.0 must serve that sentence. Anything else waits.
 | Area | 2.0 behaviour |
 | --- | --- |
 | **Queue** | List of jobs: scene, enabled checkbox, frame range shown. Add scene, Add all scenes, remove, reorder (drag or arrows). Saved in the .blend. |
-| **Render profiles** | Built-in **Preview**, **Draft**, **Final** (Final = the scene's own settings). A profile sets quality only: resolution %, samples (engine-aware), denoising, simplify, motion blur, format, and an optional burn-in note (off by default). Each profile writes to its own subfolder so a preview never overwrites a final. Users add their own with Blender's preset + / − buttons, saved in the add-on settings so they work in every file. |
+| **Render profiles** | Built-in **Preview** (25%, 16 samples, denoised, every 2nd frame, simplified, no motion blur), **Draft** (50%, 64 samples, denoised), **Final** (the scene's own settings, the default). A profile sets quality only: resolution %, samples and denoising (only for engines that have them), frame step (not for video), simplify, motion blur, and an optional burn-in note (off in every built-in profile). Each profile except Final writes to its own subfolder so a preview never overwrites a final. Users add their own with + / − next to the profile dropdown, saved in the add-on's user folder so they work in every file. *(Built: `profiles.py`.)* |
 | **Per-job settings** | Scene, profile, frame range (or one frame), camera, output path. Changing a profile value on a job marks it "(modified)", with a reset arrow. Everything else is set on the scene, like normal Blender. |
 | **Output** | Scene's own Output path (with `#` padding and Blender 5 path templates). Falls back to `//<Blend>_RenderCue/<Scene>/` when the scene still points at `/tmp/`. Per-job output override wins. Collision check. *(Already built: `paths.py`.)* |
 | **Formats** | Image sequences frame by frame; video formats as one animation file. *(Already built.)* |
@@ -157,7 +157,8 @@ small, tested addition in `compat.py`, `paths.py` or a new job type, never in th
 | **M1 Core rebuild** ✅ | `worker.py` (per-job process, Render Animation), `runner.py`, `jobs.py`, `checks.py` (content-aware), `storage.py` (schema 2, reads 1.x); queue continues past failures; run folder with status and logs | Headless end-to-end test: a queue with a deliberately failing job finishes the others and reports the reason |
 | **M1.5 Snapshot and resume** ✅ | `snapshot.py`; Resume after Stop or after closing Blender; "Start Over With Your Changes"; no more auto-save of the user's file; minimum Blender 4.5 | Test: stop partway, edit and save the file, resume; every frame matches the original file |
 | **M1.6 Status bar and Pause** ✅ | Status bar indicator in every workspace (progress, time left, "file as of", Pause, Stop); Pause = stop after the current frame; notice when the file is saved during a render | A user can tell a render is running, and from which file, without opening RenderCue |
-| **M2 Minimal UI and profiles** | One panel in Properties → Output; Render menu entry; job row = scene + profile; Preview / Draft / Final profiles with Blender's preset + / −; "(modified)" with reset; per-profile output folders; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
+| **M2a Render profiles** ✅ | Preview / Draft / Final + user profiles with + / −; "(modified)" with reset; per-profile output folders; Use for All Jobs; quick presets removed | A Preview and a Final of one scene render side by side without collisions (test) |
+| **M2b Minimal panel** | One panel in Properties → Output; Render menu entry; job row = scene + profile; the remaining overrides (engine, format, view layer, transparency, compositor, device, time limit, persistent data) move behind one "More" expander or go; dashboard, preview thumbnail and 3D Viewport panel removed; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
 | **M3 Release 2.0** | README rewritten around the one job to be done, migration notes, extension listing, replies to reviewers | Published; no "silent failure" reports for 4 weeks |
 
 ## 7. After 2.0: add features only when needed
@@ -193,8 +194,8 @@ A feature enters the plan when **all** of these hold:
 | Minimum Blender | **4.5 LTS.** CI runs 4.5 and the latest release. |
 | Branching | Work continues on `claude/gracious-tesla-rz23ox`, never on main. |
 
+| Profile values | Preview 25% / 16 samples / every 2nd frame / simplified / no motion blur; Draft 50% / 64 samples; Final untouched. Burn-in off everywhere (a user profile can turn it on). |
+
 ### Still open
 
-1. Built-in profile values: are 25% / every 2nd frame / low samples right for Preview, and 50% for Draft?
-2. Should a profile's burn-in note default to off for every profile, or on for Preview only?
-3. Snapshot disk use: a large .blend is copied once per render. Is that acceptable, or do we need an option for huge files?
+1. Snapshot disk use: a large .blend is copied once per render. Is that acceptable, or do we need an option for huge files?

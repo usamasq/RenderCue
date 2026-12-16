@@ -100,6 +100,21 @@ def scene_output_usable(scene):
 
 
 def resolve_job_output(settings, job, scene, job_number=1, duplicate=False):
+    """Decide where a job writes its frames (see _resolve_job_output).
+
+    Every render profile except Final adds its own subfolder, e.g.
+    '<folder>/preview/<file>', so a preview never overwrites a final render.
+    """
+    from . import profiles
+    output_dir, pattern, mode = _resolve_job_output(settings, job, scene, job_number, duplicate)
+    folder = profiles.folder_for(_get(job, "profile", "") or profiles.DEFAULT)
+    if folder:
+        output_dir = os.path.join(output_dir, folder)
+        pattern = os.path.join(os.path.dirname(pattern), folder, os.path.basename(pattern))
+    return output_dir, pattern, mode
+
+
+def _resolve_job_output(settings, job, scene, job_number=1, duplicate=False):
     """Decide where a job writes its frames.
 
     Args:

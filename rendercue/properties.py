@@ -44,11 +44,20 @@ def update_override_camera(self, context):
         if self.scene and self.scene.camera:
             self.camera = self.scene.camera
 
+def _seed_from_profile(job, field, attr):
+    """A job edit starts from its profile's value, when the profile has one."""
+    from . import profiles
+    profile = profiles.get(profiles.job_profile_name(job))
+    if profile and field in profile:
+        setattr(job, attr, profile[field])
+
+
 def update_override_frame_step(self, context):
     if self.override_frame_step:
         context.window_manager.rendercue.ui_show_dimensions = True
         if self.scene:
             self.frame_step = self.scene.frame_step
+        _seed_from_profile(self, "frame_step", "frame_step")
 
 def update_override_transparent(self, context):
     if self.override_transparent:
@@ -116,6 +125,7 @@ def update_override_resolution(self, context):
         context.window_manager.rendercue.ui_show_dimensions = True
         if self.scene:
             self.resolution_scale = self.scene.render.resolution_percentage
+        _seed_from_profile(self, "resolution_percentage", "resolution_scale")
 
 def update_override_samples(self, context):
     if self.override_samples:
@@ -130,6 +140,7 @@ def update_override_samples(self, context):
                 self.samples = self.scene.cycles.samples
             elif version_compat.is_eevee_engine(engine):
                 self.samples = version_compat.get_eevee_samples(self.scene)
+        _seed_from_profile(self, "samples", "samples")
 
 def update_override_format(self, context):
     if self.override_format:
@@ -163,6 +174,7 @@ def update_override_denoising(self, context):
                     self.use_denoising = self.scene.cycles.use_denoising
                 except AttributeError:
                     pass
+        _seed_from_profile(self, "denoise", "use_denoising")
 
 _FORMAT_ITEMS = []  # keep a reference: Blender requires it for dynamic enums
 
@@ -200,6 +212,11 @@ class RenderCueJob(bpy.types.PropertyGroup):
         type=bpy.types.Scene,
         name="Scene",
         description="The scene to be rendered in this job"
+    )
+    profile: bpy.props.StringProperty(
+        name="Profile",
+        default="Final",
+        description="Render profile: the job's quality settings",
     )
     
     # Overrides

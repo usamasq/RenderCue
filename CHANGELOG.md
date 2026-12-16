@@ -9,6 +9,7 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 ### Added
 
 - **Renders the file as it is when you press Render**: RenderCue saves a snapshot of the file, unsaved changes included, and every job renders it. Edits you make while it renders, even saved ones, are used by the next render instead of changing the remaining frames. The panel shows which version is rendering.
+- **Render profiles**: Each job has a profile: **Preview** (25% size, 16 samples, denoised, every 2nd frame, simplified, no motion blur), **Draft** (50% size, 64 samples, denoised) or **Final** (the scene's own settings). Every profile except Final writes into its own subfolder, so previews never overwrite final renders. Editing a value shows "(modified)" with a reset button. Save your own profiles with **+**; they are available in every file. **Use for All Jobs** sets one profile for the whole queue.
 - **Status bar**: While a render runs, Blender's status bar shows the job, progress, time left and which version of the file is rendering, with Pause and Stop, in every workspace. A paused render stays in the status bar with a Resume button.
 - **Pause**: Pauses after the frame being rendered is written, so no frame is lost or cut off. A video job finishes its file first. Resume continues with the same file.
 - **Resume**: After Pause or Stop, or after Blender was closed during a render, **Resume** continues with the same snapshot. Finished jobs and frames are kept, and the frame that was being written when it stopped is rendered again. **Start Over With Your Changes** starts a new render from the current file.
@@ -26,6 +27,7 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 
 ### Removed
 
+- The **Draft / Production quick presets**, replaced by render profiles. "Presets" (saving the queue to a file) is now called **Queue File**.
 - The "Renumber frame step output" preference.
 
 ### Developer

@@ -39,6 +39,15 @@ def _clean_work():
     shutil.rmtree(WORK, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _user_profiles(workdir):
+    """Keep user profiles of each test in its own folder, never in ~/.config."""
+    from rendercue import profiles
+    profiles.set_storage_dir(os.path.join(workdir, "_profiles"))
+    yield
+    profiles.set_storage_dir(None)
+
+
 class Project:
     """Builds a .blend with small, fast scenes."""
 

@@ -18,11 +18,17 @@ Spec (schema 1):
   "output_mode": "SCENE",
   "overrides": [ {"path": "render.resolution_percentage", "value": 50},
                  {"op": "samples", "value": 64}, ... ],   # applied in order
-  "cycles_devices": {...}           # GPU snapshot from this session
+  "cycles_devices": {...},          # GPU snapshot from this session
+  "profile": "Preview"              # render profile (profiles.py), for logs
 }
+
+Quality settings (resolution, samples, denoising, frame step, simplify,
+motion blur, burn-in) come from the job's render profile plus the job's own
+edits; see profiles.py.
 """
 
 from . import paths
+from . import profiles
 from . import version_compat
 
 SPEC_SCHEMA = 1
@@ -33,10 +39,7 @@ _OVERRIDES = (
     ("override_engine", "render_engine", lambda v: {"path": "render.engine", "value": v}),
     ("override_camera", "camera", lambda v: {"op": "camera", "value": v.name} if v else None),
     ("override_view_layer", "view_layer", lambda v: {"op": "view_layer", "value": v} if v else None),
-    ("override_resolution", "resolution_scale",
-     lambda v: {"path": "render.resolution_percentage", "value": v}),
     ("override_format", "render_format", lambda v: {"op": "file_format", "value": v}),
-    ("override_samples", "samples", lambda v: {"op": "samples", "value": v}),
     ("override_transparent", "film_transparent",
      lambda v: {"path": "render.film_transparent", "value": v}),
     ("override_compositor", "use_compositor",
@@ -47,7 +50,6 @@ _OVERRIDES = (
 
 # Cycles-only overrides: skipped when the job does not render with Cycles
 _CYCLES_OVERRIDES = (
-    ("override_denoising", "use_denoising", lambda v: {"path": "cycles.use_denoising", "value": v}),
     ("override_device", "device", lambda v: {"path": "cycles.device", "value": v}),
     ("override_time_limit", "time_limit", lambda v: {"path": "cycles.time_limit", "value": v}),
 )
@@ -58,24 +60,45 @@ def effective_engine(job):
     return job.render_engine if job.override_engine else job.scene.render.engine
 
 
+def is_movie(job):
+    """True when the job writes a video file."""
+    if job.override_format:
+        return version_compat.is_movie_format(job.render_format)
+    return version_compat.scene_is_movie_output(job.scene)
+
+
+def _quality(job):
+    """(overrides, frame_step or None) from the job's profile and edits."""
+    return profiles.quality_overrides(profiles.effective(job), job.scene,
+                                      effective_engine(job), is_movie(job))
+
+
 def frame_range(job):
     """(start, end, step) the job renders."""
     scene = job.scene
     start, end = ((job.frame_start, job.frame_end) if job.override_frame_range
                   else (scene.frame_start, scene.frame_end))
-    step = job.frame_step if job.override_frame_step else scene.frame_step
+    step = _quality(job)[1] or scene.frame_step
     return start, end, max(1, step)
 
 
-def build_overrides(job):
-    """Ordered override list for one job."""
+def _build(job, groups):
     result = []
-    groups = _OVERRIDES + (_CYCLES_OVERRIDES if effective_engine(job) == 'CYCLES' else ())
     for toggle, value_attr, build in groups:
         if getattr(job, toggle, False):
             item = build(getattr(job, value_attr))
             if item:
                 result.append(item)
+    return result
+
+
+def build_overrides(job):
+    """Ordered override list for one job: engine and scene choices first,
+    then the profile's quality settings, then Cycles-only settings."""
+    result = _build(job, _OVERRIDES)
+    result += _quality(job)[0]
+    if effective_engine(job) == 'CYCLES':
+        result += _build(job, _CYCLES_OVERRIDES)
     return result
 
 
@@ -113,5 +136,6 @@ def build_job_specs(context):
             "output_mode": mode,
             "overrides": build_overrides(job),
             "cycles_devices": gpu,
+            "profile": profiles.job_profile_name(job),
         })
     return specs
