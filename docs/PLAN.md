@@ -1,6 +1,6 @@
 # RenderCue 2.0 Plan: Minimal, Solid, User-Centered
 
-Status: **Draft for review** · December 2026
+Status: **In progress** · December 2026 · M0, M1 and the snapshot are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
 
 ## 1. Why a reset
 
@@ -44,6 +44,17 @@ Everything in 2.0 must serve that sentence. Anything else waits.
 6. **One place per concept.** Output paths, validation, queue (de)serialisation, overrides: one module each.
 7. **Tested in real Blender.** No feature merges without a headless test. CI runs on the oldest supported LTS and the latest release.
 8. **Defaults over options.** A new preference or override needs a user who asked for it (see §7).
+9. **What you see is what renders.** Render captures the file as it is, unsaved changes included. Nothing the user changes afterwards reaches a running or resumed render, and RenderCue never saves the user's file.
+
+### UX rules (from the review of the presets proposal)
+
+- **Show the status everywhere.** A running render is visible in every workspace (status bar), with progress, time left, which version of the file is rendering, and Pause/Stop.
+- **One concept per choice.** A profile sets *quality* only. *What* to render (frame range, single frame, camera) is a separate setting.
+- **One rule for presets.** A profile sets a job's starting values. Changing one shows "Draft (modified)" with a reset arrow. No second override system next to it.
+- **Blender's patterns first.** Presets use Blender's preset dropdown with + / −. The panel lives where renders are set up (Properties → Output). Words follow Blender's (Render, Output, Overwrite).
+- **User words, not ours.** "Resume" and "Start Over With Your Changes", not "snapshot", "run" or "spec". The run folder appears only as "Log".
+- **Explain hidden behaviour where people look.** The snapshot is invisible, so the panel and status bar say "Rendering the file as it was at 14:32", and saving during a render shows "Your saved changes will be used in the next render".
+- **Less by default.** New features come only through §7. Verify with a 5-task hallway test (§6, M2).
 
 ## 4. Scope of 2.0
 
@@ -52,29 +63,33 @@ Everything in 2.0 must serve that sentence. Anything else waits.
 | Area | 2.0 behaviour |
 | --- | --- |
 | **Queue** | List of jobs: scene, enabled checkbox, frame range shown. Add scene, Add all scenes, remove, reorder (drag or arrows). Saved in the .blend. |
-| **Per-job overrides** | Only the ones people change per run: **Frame range**, **Resolution %**, **Samples**, **Camera**, **Output path**. Everything else is set on the scene, like normal Blender. |
+| **Render profiles** | Built-in **Preview**, **Draft**, **Final** (Final = the scene's own settings). A profile sets quality only: resolution %, samples (engine-aware), denoising, simplify, motion blur, format, and an optional burn-in note (off by default). Each profile writes to its own subfolder so a preview never overwrites a final. Users add their own with Blender's preset + / − buttons, saved in the add-on settings so they work in every file. |
+| **Per-job settings** | Scene, profile, frame range (or one frame), camera, output path. Changing a profile value on a job marks it "(modified)", with a reset arrow. Everything else is set on the scene, like normal Blender. |
 | **Output** | Scene's own Output path (with `#` padding and Blender 5 path templates). Falls back to `//<Blend>_RenderCue/<Scene>/` when the scene still points at `/tmp/`. Per-job output override wins. Collision check. *(Already built: `paths.py`.)* |
 | **Formats** | Image sequences frame by frame; video formats as one animation file. *(Already built.)* |
 | **Resume** | Overwrite off → existing frames are skipped. *(Already built.)* |
 | **GPU** | Background process uses the session's Cycles device settings. *(Already built.)* |
-| **Run** | Render, Stop. Blender stays responsive. One process per job; the queue continues past failures. |
-| **Pre-flight check** | One validation function, shown in the confirm dialog: blocking errors vs warnings (no camera, output clash, unwritable folder, GPU unavailable, unsaved file). |
+| **Snapshot** | Render saves the file as it is in memory to a hidden copy next to the .blend, and every job renders that copy. Unsaved changes are included; later edits never leak in. *(Built: `snapshot.py`.)* |
+| **Run** | Render, Pause, Stop, Resume. Blender stays responsive. One process per job; the queue continues past failures. Pause stops after the current frame; Resume continues with the same snapshot and keeps finished frames, also after Blender was closed. "Start Over With Your Changes" renders the current file. *(Stop and Resume built; Pause = stop after the frame, next.)* |
+| **Status** | Blender's status bar, in every workspace, while a render runs: job and frame progress, time left, "file as of 14:32", Pause and Stop. A notice when the file is saved during a render. |
+| **Pre-flight check** | One validation function, shown in the confirm dialog: blocking errors vs warnings (no camera, output clash, unwritable folder, GPU unavailable, file never saved). |
 | **Results** | Per job: status icon, reason on failure, frames done / skipped / failed, time. Buttons: open output folder, open log. |
 | **Finish notice** | One desktop notification when the queue ends (Windows / macOS / Linux). |
-| **Location** | One panel in Render Properties + an entry in the top-bar **Render** menu. |
+| **Location** | One panel in **Properties → Output**, one **Render → Add to Render Queue** menu entry, and the status bar while rendering. No 3D Viewport panel. |
 
 ### Remove or defer (until users ask, see §7)
 
 | Feature | Decision | Why |
 | --- | --- | --- |
 | 10 other overrides (engine, format, device, denoising, time limit, persistent data, compositor, transparent, view layer, frame step) | **Defer.** Return later as *generic overrides* (§6) | Each duplicated a scene setting, and each needed code in 7 places. |
-| Quick presets (Draft / Production), preset save/load | **Remove** | Opinionated values that overwrote users' tuned settings. |
+| Quick presets (Draft / Production), queue preset save/load | **Replace** with render profiles | The old presets overwrote users' tuned scene settings. Profiles only apply per job, Final keeps the scene's own settings, and each profile writes to its own folder. |
 | Apply to All | **Defer** | Re-evaluate with generic overrides. |
-| Pause / Resume | **Defer** | With per-job processes, *Stop* + *Resume (skip existing)* covers the need. |
+| Pause / Resume | **Keep, rebuilt on the snapshot** | Without a snapshot, edits made while paused changed the remaining frames. With it, Resume matches an unbroken render. |
 | Webhooks | **Defer** | Needs an online-access policy and testing; few users. |
 | Live preview thumbnail | **Defer** | ~150 lines of fragile code; the output folder shows real frames. |
-| Dashboard sub-panel, status-bar message and timing prefs, summary popup | **Remove** | Duplicated the main panel's results. |
-| 3D Viewport N-panel | **Remove** | Second copy of the same UI; Render menu entry replaces it. |
+| Dashboard sub-panel, status-bar timing prefs, summary popup | **Remove** | Duplicated the main panel's results. The status bar indicator stays (see Status). |
+| 3D Viewport N-panel | **Remove** | Second copy of the same UI. The status bar shows progress in every workspace, and the Render menu adds jobs. Easy to bring back if users ask. |
+| One job per camera / view layer, several profiles in one click | **Defer** | Useful, but every extra way to add jobs makes the first experience harder (§7). |
 | Renumber frame-step output | **Remove** | Rare; it renamed users' files. |
 | Global "Custom directory" output mode | **Fold into** per-job output override + Scene Output | Fewer modes, same power. |
 
@@ -85,16 +100,20 @@ Target: **under ~2,500 lines**, about 10 operators, one panel.
 ```
 rendercue/
   __init__.py        registration only
-  model.py           Job + Queue data (PropertyGroups) and the JSON schema (versioned), one save/load
-  paths.py           where each job writes (exists, tested)
-  checks.py          validation rules -> [Issue(level, job, message)]
-  runner.py          launches one worker per job, reads status, keeps going on failure
-  worker.py          standalone script: blender -b file --python worker.py -- job.json
-  compat.py          Blender-version differences (formats, media types, GPU prefs)
+  properties.py      Job + Queue data (PropertyGroups)
+  storage.py         versioned JSON schema, one save/load (text block + files)       [built]
+  jobs.py            queue -> JSON job specs, override table                         [built]
+  snapshot.py        the file as it was when Render was pressed                      [built]
+  paths.py           where each job writes                                           [built]
+  checks.py          validation rules -> [Issue(level, job, message)]                [built]
+  runner.py          one worker per job, status, keeps going on failure, resume      [built]
+  worker.py          standalone script: blender -b snapshot --python worker.py -- job.json status.json  [built]
+  version_compat.py  Blender-version differences (formats, media types, GPU prefs)   [built]
+  profiles.py        built-in and user render profiles                               [M2]
   operators.py       ~10 operators
-  ui.py              one panel + Render menu entry
+  ui.py              one panel, Render menu entry, status bar
 tests/
-  test_paths.py, test_worker.py, test_checks.py, test_model.py   (run with bpy from PyPI)
+  test_render.py, test_addon.py, test_snapshot.py   (run with bpy from PyPI)
 ```
 
 **Key decisions**
@@ -103,10 +122,11 @@ tests/
 - **Rendering uses Blender's Render Animation**, not a custom frame loop (see §5a).
 - **Job lifecycle:** `PENDING → RUNNING → DONE | DONE_WITH_SKIPS | FAILED(reason) | CANCELLED`. The worker writes it; the UI only displays it.
 - **Worker = standalone script with arguments after `--`.** No `sys.path` hack and no second import of the add-on. One process per job gives isolation, frees memory between jobs, and limits a crash to that job.
-- **Status and logs** live in a run folder: `<blend dir>/.rendercue/<run-id>/job-N.json`, `job-N.log`. They are readable after Blender restarts, which is the foundation for "close Blender while it renders" later.
+- **Status and logs** live in a run folder in the extension's user directory: `runs/<time>_<blend>/run.json`, `job-NN.json`, `job-NN.status.json`, `job-NN.log`. They are readable after Blender restarts, which is what Resume uses.
+- **Snapshot next to the .blend:** a copy saved elsewhere keeps `//` paths for the render output, simulation bakes and File Output nodes (only textures and libraries are remapped; verified on 4.2 and 5.3). So the snapshot is a hidden `.<name>.rendercue.blend` in the same folder. It is deleted when a run completes and kept while the run can be resumed. Only the newest run of a file can be resumed, because a new render replaces the snapshot.
 - **Queue storage:** JSON with `"schema": 2` in a hidden text block, written on save and read on load. A v1 reader migrates old queues; v1 presets are dropped with a message.
-- **Compatibility policy:** Blender **4.2 LTS → latest**. Never hard-code enums Blender provides. CI on both ends.
-- **Extensions platform hygiene:** no `bl_info`, `bpy.app.online_access` for any network use, release zip without `__pycache__`, and nothing written outside the output folder and the run folder.
+- **Compatibility policy:** Blender **4.5 LTS → latest**. Never hard-code enums Blender provides. CI on both ends.
+- **Extensions platform hygiene:** no `bl_info`, `bpy.app.online_access` for any network use, release zip without `__pycache__`, and nothing written outside the output folder, the run folder and the temporary snapshot.
 
 ## 5a. Pipelines: compositor, Grease Pencil, VSE, simulations, baking, future features
 
@@ -133,9 +153,11 @@ small, tested addition in `compat.py`, `paths.py` or a new job type, never in th
 
 | Milestone | Delivers | Done when |
 | --- | --- | --- |
-| **M0 Safety net** | `tests/` harness with bpy; CI matrix (4.2 LTS, latest); tests for the behaviour already fixed (video, GPU snapshot, scene paths, skip existing, collisions, failure reporting) plus pipeline fixtures: compositor with File Output node, camera-less VSE scene, simulation-nodes scene, multilayer EXR | CI green on both versions; every bug from §1 has a test |
-| **M1 Core rebuild** | `model.py` (job `type` field), `worker.py` (per-job process, Render Animation), `runner.py`, `checks.py` (content-aware: VSE/compositor scenes, unbaked caches); queue continues past failures; run folder with status and logs; v1 migration | Headless end-to-end test: a 4-job queue with one deliberately failing job finishes the other 3 and reports the reason |
-| **M2 Minimal UI** | One panel, Render menu entry, 5 overrides, confirm dialog with issues, per-job results with Open folder / Open log, finish notification | A new user can queue and render 3 scenes in under a minute without reading docs (hallway test with 3 people) |
+| **M0 Safety net** ✅ | `tests/` harness with bpy; CI matrix (4.5 LTS, latest); tests for the behaviour already fixed (video, GPU snapshot, scene paths, skip existing, collisions, failure reporting) plus pipeline fixtures | CI green on both versions; every bug from §1 has a test |
+| **M1 Core rebuild** ✅ | `worker.py` (per-job process, Render Animation), `runner.py`, `jobs.py`, `checks.py` (content-aware), `storage.py` (schema 2, reads 1.x); queue continues past failures; run folder with status and logs | Headless end-to-end test: a queue with a deliberately failing job finishes the others and reports the reason |
+| **M1.5 Snapshot and resume** ✅ | `snapshot.py`; Resume after Stop or after closing Blender; "Start Over With Your Changes"; no more auto-save of the user's file; minimum Blender 4.5 | Test: stop partway, edit and save the file, resume; every frame matches the original file |
+| **M1.6 Status bar and Pause** | Status bar indicator in every workspace (progress, time left, "file as of", Pause, Stop); Pause = stop after the current frame; notice when the file is saved during a render | A user can tell a render is running, and from which file, without opening RenderCue |
+| **M2 Minimal UI and profiles** | One panel in Properties → Output; Render menu entry; job row = scene + profile; Preview / Draft / Final profiles with Blender's preset + / −; "(modified)" with reset; per-profile output folders; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
 | **M3 Release 2.0** | README rewritten around the one job to be done, migration notes, extension listing, replies to reviewers | Published; no "silent failure" reports for 4 weeks |
 
 ## 7. After 2.0: add features only when needed
@@ -151,20 +173,28 @@ A feature enters the plan when **all** of these hold:
 
 | Candidate | Built on | Trigger to start |
 | --- | --- | --- |
-| Generic overrides (`cycles.samples`, `view_layers["FG"].use`, collection visibility) and override sets ("Draft") | `model.py` schema | Requests for view layers / engine / visibility overrides |
+| Generic overrides (`cycles.samples`, `view_layers["FG"].use`, collection visibility) inside profiles | profiles + spec overrides | Requests for view layers / engine / visibility overrides |
 | Close Blender while rendering; reconnect to a running queue | run folder | Overnight users asking |
 | Frame lists (`1-100x2,120`) and chunking | worker | Long shots, retry requests |
-| One job per camera / marker | model | Multi-camera users |
+| One job per camera / marker / view layer; queue several profiles at once | queue model | Multi-camera, compositing or review users |
 | Scenes from other .blend files in one queue | model + worker | Linked-scene users |
 | Multi-GPU local runner (one process per GPU) | runner | Workstation users |
 | Bake jobs (simulation / physics / light probes / texture bake) before render jobs | job `type` + worker | Users with simulation or EEVEE probe scenes |
 | Pre/post-job hooks (publish, preview video, webhook) | runner | Studio pipelines |
 | Farm export (Flamenco / Deadline / AftrBurn) | JSON schema + worker | Pipeline TDs |
 
-## 8. Open questions for the maintainer
+## 8. Decisions
 
-1. **Overrides in 2.0:** are Frame range, Resolution %, Samples, Camera and Output path the right five, or is **View layer** essential for your users?
-2. **Pause/Resume:** OK to drop in favour of Stop + Resume (skip existing)?
-3. **3D Viewport panel:** OK to remove in favour of the Render menu entry?
-4. **Minimum Blender:** keep 4.2 LTS, or move to 4.5 LTS to simplify compatibility code?
-5. **Rebuild in place vs new branch:** suggestion: a `v2` branch, with 1.2.x maintained for bug fixes only.
+| Question | Decision |
+| --- | --- |
+| Overrides | Replaced by **render profiles** (Preview / Draft / Final + user profiles) plus per-job frame range, camera and output path. View layer can be a profile setting later (§7). |
+| Pause / Resume | **Keep**, rebuilt on the snapshot so edits made while paused never change the remaining frames. |
+| Location | Properties → Output panel, Render menu entry, status bar. No 3D Viewport panel. |
+| Minimum Blender | **4.5 LTS.** CI runs 4.5 and the latest release. |
+| Branching | Work continues on `claude/gracious-tesla-rz23ox`, never on main. |
+
+### Still open
+
+1. Built-in profile values: are 25% / every 2nd frame / low samples right for Preview, and 50% for Draft?
+2. Should a profile's burn-in note default to off for every profile, or on for Preview only?
+3. Snapshot disk use: a large .blend is copied once per render. Is that acceptable, or do we need an option for huge files?

@@ -4,6 +4,10 @@ RenderCue Render Operator - starts a queue run and mirrors its progress in the U
 All rendering happens in separate Blender processes managed by runner.py,
 one per job, so Blender stays responsive and jobs cannot affect each other.
 This module only translates between the runner and the UI properties.
+
+Every run renders a snapshot of the file taken when Render is pressed
+(snapshot.py), so edits made while it renders never reach the remaining
+frames, and a stopped run can be resumed with exactly the same file.
 """
 
 import atexit
@@ -12,10 +16,12 @@ import os
 import time
 
 import bpy
+from bpy.app.handlers import persistent
 
 from . import jobs as job_specs
 from . import paths
 from . import runner as queue_runner
+from . import snapshot
 from .notifications import send_webhook, show_notification
 
 log = logging.getLogger("RenderCue")
@@ -70,36 +76,44 @@ def _tag_redraw(context):
                 area.tag_redraw()
 
 
-class RENDERCUE_OT_batch_render(bpy.types.Operator):
-    """Render all enabled jobs in the background. Blender stays responsive."""
+def _time_label(timestamp):
+    """'14:32' today, 'Dec 14 14:32' on another day."""
+    if not timestamp:
+        return ""
+    t = time.localtime(timestamp)
+    if time.strftime("%Y%m%d", t) == time.strftime("%Y%m%d"):
+        return time.strftime("%H:%M", t)
+    return time.strftime("%b %d %H:%M", t)
 
-    bl_idname = "rendercue.batch_render"
-    bl_label = "Render Cue"
-    bl_description = "Render all enabled jobs in the background, one Blender process per job"
-    bl_options = {'REGISTER'}
+
+def refresh_resumable(context=None):
+    """Look for a stopped render of the open file that can be resumed."""
+    context = context or bpy.context
+    wm = getattr(context, "window_manager", None)
+    settings = getattr(wm, "rendercue", None)
+    if settings is None:
+        return
+    run_dir = None
+    if bpy.data.filepath and not (_active_run and not _active_run.finished):
+        run_dir = queue_runner.find_resumable(runs_root(), bpy.data.filepath)
+    settings.resume_run_dir = run_dir or ""
+    settings.resume_label = ""
+    if run_dir:
+        data = queue_runner.read_run(run_dir) or {}
+        jobs = data.get("jobs", [])
+        done = sum(1 for j in jobs if j.get("state") in queue_runner.FINISHED_OK)
+        settings.resume_label = (f"{done} of {len(jobs)} job(s) done, "
+                                 f"file as of {_time_label(data.get('snapshot_time'))}")
+
+
+class _RunMonitor:
+    """Shared by Render and Resume: starts a QueueRun and follows it."""
 
     _timer = None
 
-    def execute(self, context):
+    def _begin(self, context, run):
         global _active_run
         settings = context.window_manager.rendercue
-        if _active_run and not _active_run.finished:
-            self.report({'WARNING'}, "A queue is already rendering")
-            return {'CANCELLED'}
-        if not bpy.data.filepath:
-            self.report({'ERROR'}, "Save the file before rendering")
-            return {'CANCELLED'}
-
-        specs = job_specs.build_job_specs(context)
-        if not specs:
-            self.report({'WARNING'}, "No enabled jobs to render")
-            return {'CANCELLED'}
-
-        blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
-        run_dir = os.path.join(runs_root(), f"{time.strftime('%Y%m%d-%H%M%S')}_{blend_name}")
-        run = queue_runner.QueueRun(bpy.data.filepath, specs, run_dir,
-                                    queue_runner.blender_command(bpy.app.binary_path))
-
         # Reset UI state
         for job in settings.jobs:
             job.render_status = 'PENDING'
@@ -111,18 +125,24 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
         settings.stop_requested = False
         settings.is_paused = False
         settings.has_preview_image = False
-        settings.total_jobs_count = len(specs)
-        settings.progress_message = "Starting..."
+        settings.saved_during_render = False
+        settings.snapshot_label = _time_label(run.snapshot_time)
+        settings.total_jobs_count = len(run.specs)
+        settings.progress_message = "Resuming..." if run.resumed else "Starting..."
         settings.etr = "--:--"
 
         try:
             run.start()
         except OSError as e:
             settings.is_rendering = False
+            if not run.resumed:
+                snapshot.remove(run.blend_path)
             self.report({'ERROR'}, f"Could not start rendering: {e}")
             return {'CANCELLED'}
         _active_run = run
-        log.info(f"Rendering {len(specs)} job(s), logs in {run_dir}")
+        settings.resume_run_dir = ""
+        settings.resume_label = ""
+        log.info(f"Rendering {len(run.specs)} job(s) from {run.blend_path}, logs in {run.run_dir}")
 
         self._sync(context, run)
         wm = context.window_manager
@@ -155,6 +175,8 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
             if idx >= len(settings.jobs):
                 continue
             job = settings.jobs[idx]
+            if job.scene is None or job.scene.name != job_state.get("scene", job.scene.name):
+                continue  # the queue was reordered since this run started
             job.render_status = _STATUS_MAP.get(job_state["state"], 'PENDING')
             reason = job_state["reason"] or "; ".join(job_state["warnings"])
             job.status_reason = reason
@@ -208,9 +230,16 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
         settings.summary_output_path = paths.common_output_dir(settings)
         settings.completion_statusbar_timestamp = time.time()
 
+        # Keep the snapshot only while the run can still be resumed
+        if not run.interrupted:
+            snapshot.remove(run.blend_path)
+        settings.saved_during_render = False
+        refresh_resumable(context)
+
         if run.cancelled:
             settings.last_render_status = 'CANCELLED'
-            message = f"Stopped after {totals['done']} of {len(run.jobs)} job(s)"
+            message = (f"Stopped after {totals['done']} of {len(run.jobs)} job(s). "
+                       f"Resume continues where it stopped")
         elif failed:
             settings.last_render_status = 'FAILED'
             message = (f"{len(failed)} of {len(run.jobs)} job(s) failed. "
@@ -238,6 +267,97 @@ class RENDERCUE_OT_batch_render(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class RENDERCUE_OT_batch_render(_RunMonitor, bpy.types.Operator):
+    """Render all enabled jobs in the background. Blender stays responsive."""
+
+    bl_idname = "rendercue.batch_render"
+    bl_label = "Render Cue"
+    bl_description = ("Render all enabled jobs in the background, from a snapshot of the file "
+                      "as it is now. Changes you make while it renders are not used")
+    bl_options = {'REGISTER'}
+
+    def execute(self, context):
+        if _active_run and not _active_run.finished:
+            self.report({'WARNING'}, "A queue is already rendering")
+            return {'CANCELLED'}
+        if not bpy.data.filepath:
+            self.report({'ERROR'}, "Save the file once, so RenderCue knows where your project is")
+            return {'CANCELLED'}
+
+        specs = job_specs.build_job_specs(context)
+        if not specs:
+            self.report({'WARNING'}, "No enabled jobs to render")
+            return {'CANCELLED'}
+
+        error = snapshot.folder_error(bpy.data.filepath)
+        if error:
+            self.report({'ERROR'}, error)
+            return {'CANCELLED'}
+        taken_at = time.time()
+        try:
+            snap = snapshot.create(bpy.data.filepath)
+        except (OSError, RuntimeError) as e:
+            self.report({'ERROR'}, f"Could not save a copy of the file to render: {e}")
+            return {'CANCELLED'}
+
+        blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+        run_dir = os.path.join(runs_root(), f"{time.strftime('%Y%m%d-%H%M%S')}_{blend_name}")
+        run = queue_runner.QueueRun(snap, specs, run_dir,
+                                    queue_runner.blender_command(bpy.app.binary_path),
+                                    source=bpy.data.filepath, snapshot_time=taken_at)
+        return self._begin(context, run)
+
+class RENDERCUE_OT_resume_render(_RunMonitor, bpy.types.Operator):
+    """Continue the last stopped render of this file"""
+
+    bl_idname = "rendercue.resume_render"
+    bl_label = "Resume"
+    bl_description = ("Continue the stopped render with the file as it was when that render "
+                      "started. Finished jobs and frames are kept")
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        settings = context.window_manager.rendercue
+        return bool(settings.resume_run_dir) and not settings.is_rendering
+
+    def execute(self, context):
+        if _active_run and not _active_run.finished:
+            self.report({'WARNING'}, "A queue is already rendering")
+            return {'CANCELLED'}
+        settings = context.window_manager.rendercue
+        try:
+            run = queue_runner.QueueRun.resume(
+                settings.resume_run_dir, queue_runner.blender_command(bpy.app.binary_path))
+        except (OSError, ValueError, KeyError) as e:
+            refresh_resumable(context)
+            self.report({'ERROR'}, f"Can't resume: {e}")
+            return {'CANCELLED'}
+        return self._begin(context, run)
+
+
+@persistent
+def _on_save_post(*_args):
+    """Saving while a queue renders: tell the user the render won't use it."""
+    if _active_run and not _active_run.finished:
+        settings = getattr(bpy.context.window_manager, "rendercue", None)
+        if settings is not None:
+            settings.saved_during_render = True
+
+
+@persistent
+def _on_load_post(*_args):
+    bpy.app.timers.register(_deferred_refresh, first_interval=0.2)
+
+
+def _deferred_refresh():
+    try:
+        refresh_resumable(bpy.context)
+    except Exception as e:
+        log.debug(f"Could not look for a resumable render: {e}")
+    return None
+
+
 def _show_summary():
     try:
         bpy.ops.rendercue.show_summary_popup('INVOKE_DEFAULT')
@@ -246,11 +366,27 @@ def _show_summary():
     return None
 
 
+_CLASSES = (RENDERCUE_OT_batch_render, RENDERCUE_OT_resume_render)
+
+
 def register():
-    bpy.utils.register_class(RENDERCUE_OT_batch_render)
+    for cls in _CLASSES:
+        bpy.utils.register_class(cls)
+    if _on_save_post not in bpy.app.handlers.save_post:
+        bpy.app.handlers.save_post.append(_on_save_post)
+    if _on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_on_load_post)
+    bpy.app.timers.register(_deferred_refresh, first_interval=0.5)
 
 
 def unregister():
     if _active_run and not _active_run.finished:
         _active_run.cancel()
-    bpy.utils.unregister_class(RENDERCUE_OT_batch_render)
+    for handlers, fn in ((bpy.app.handlers.save_post, _on_save_post),
+                         (bpy.app.handlers.load_post, _on_load_post)):
+        if fn in handlers:
+            handlers.remove(fn)
+    if bpy.app.timers.is_registered(_deferred_refresh):
+        bpy.app.timers.unregister(_deferred_refresh)
+    for cls in reversed(_CLASSES):
+        bpy.utils.unregister_class(cls)

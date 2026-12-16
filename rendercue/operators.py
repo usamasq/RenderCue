@@ -582,11 +582,11 @@ class RENDERCUE_OT_switch_to_job_scene(bpy.types.Operator):
         return {'FINISHED'}
 
 class RENDERCUE_OT_stop_render(bpy.types.Operator):
-    """Stop rendering. Finished frames are kept; with Overwrite off a new run resumes."""
+    """Stop rendering. Finished frames are kept and Resume continues later."""
     bl_idname = "rendercue.stop_render"
     bl_label = "Stop"
-    bl_description = ("Stop rendering. Frames already written are kept; turn off Overwrite in "
-                      "Output Properties to continue where it stopped on the next run")
+    bl_description = ("Stop rendering. Frames already written are kept, and Resume continues "
+                      "where it stopped with the same version of the file")
 
     def execute(self, context):
         context.window_manager.rendercue.stop_requested = True
@@ -693,10 +693,12 @@ class RENDERCUE_OT_confirm_render(bpy.types.Operator):
         col = split.column()
         col.label(text=f"Est. Frames: {summary['total_frames']}")
         
-        if summary['is_dirty']:
-            row = box.row()
-            row.alert = True
-            row.label(text="File has unsaved changes (will be saved automatically)", icon=version_compat.get_icon('INFO'))
+        row = box.row()
+        row.label(text="Renders the file as it is now, unsaved changes included",
+                  icon=version_compat.get_icon('INFO'))
+        row = box.row()
+        row.label(text="Changes you make while it renders are not used",
+                  icon=version_compat.get_icon('BLANK1'))
             
         layout.separator()
         
@@ -777,16 +779,8 @@ class RENDERCUE_OT_confirm_render(bpy.types.Operator):
              self.report({'ERROR'}, "Cannot start render with errors")
              return {'CANCELLED'}
 
-        # Save file if dirty
-        if bpy.data.is_dirty:
-            try:
-                bpy.ops.wm.save_mainfile()
-                self.report({'INFO'}, "File saved")
-            except Exception as e:
-                self.report({'ERROR'}, f"Failed to save: {e}")
-                return {'CANCELLED'}
-        
-        # Call the actual render operator
+        # No save needed: the render operator takes a snapshot of the file
+        # as it is in memory (snapshot.py), and the user's file is untouched.
         bpy.ops.rendercue.batch_render('INVOKE_DEFAULT')
         return {'FINISHED'}
 

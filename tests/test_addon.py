@@ -182,3 +182,26 @@ def test_blend_folder_and_tmp_outputs_are_treated_as_unset(project):
         assert not paths.scene_output_usable(scene), value
     assert paths.scene_output_usable(project.scene("Good", output="//renders/x_####"))
     assert not paths.is_temp_dir(os.path.join(project.root, "temp"))  # user folder named temp
+
+
+def test_unsaved_changes_are_not_an_issue(project, addon):
+    """The render uses a snapshot of the file in memory, so no save is needed."""
+    _add(addon, project.scene("A"))
+    project.save()
+    bpy.context.scene.render.resolution_percentage = 50
+    messages = [i.message for i in checks.check_queue(bpy.context)]
+    assert not any("unsaved" in m.lower() or "save" in m.lower() for m in messages), messages
+
+
+def test_panel_icons_exist(project, addon):
+    """Icons used by the panel exist in this Blender version."""
+    import re
+    from rendercue import version_compat
+    known = set(bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items.keys())
+    src = ""
+    for name in ("ui.py", "operators.py"):
+        with open(os.path.join(os.path.dirname(rendercue.__file__), name)) as f:
+            src += f.read()
+    used = set(re.findall(r"get_icon\('([A-Z0-9_]+)'\)", src))
+    missing = sorted(i for i in used if version_compat.get_icon(i) not in known)
+    assert not missing, missing

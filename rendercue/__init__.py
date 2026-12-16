@@ -24,7 +24,7 @@ bl_info = {
     "name": "RenderCue",
     "author": "Usama Bin Shahid",
     "version": (1, 2, 0),
-    "blender": (4, 2, 0),
+    "blender": (4, 5, 0),
     "location": "Properties > Render > RenderCue | 3D Viewport > RenderCue",
     "description": "Sequence. Queue. Render. Support development: https://www.patreon.com/c/usamasq",
     "warning": "",

@@ -186,6 +186,18 @@ class RenderCuePanelMixin:
         msg_row = box.row()
         msg_row.scale_y = 0.8
         msg_row.label(text=settings.progress_message, icon=version_compat.get_icon('INFO'))
+
+        # Which version of the file is rendering (snapshot.py)
+        if settings.snapshot_label:
+            row = box.row()
+            row.scale_y = 0.8
+            row.label(text=f"Rendering the file as it was at {settings.snapshot_label}",
+                      icon=version_compat.get_icon('FILE_BLEND'))
+        if settings.saved_during_render:
+            row = box.row()
+            row.scale_y = 0.8
+            row.label(text="Your saved changes will be used in the next render",
+                      icon=version_compat.get_icon('INFO'))
         
         # Queue Preview (COLLAPSIBLE)
         box.separator()
@@ -920,10 +932,23 @@ class RenderCuePanelMixin:
             
         layout.separator()
         
-        # Start Render Button
-        row = layout.row()
-        row.scale_y = 2.0
-        row.operator("rendercue.confirm_render", icon=version_compat.get_icon('RENDER_ANIMATION'), text="START RENDER QUEUE")
+        # Start / Resume
+        if settings.resume_run_dir:
+            box = layout.box()
+            box.label(text=f"Stopped render: {settings.resume_label}",
+                      icon=version_compat.get_icon('PAUSE'))
+            row = box.row()
+            row.scale_y = 2.0
+            row.operator("rendercue.resume_render", icon=version_compat.get_icon('PLAY'),
+                         text="Resume")
+            row = box.row()
+            row.operator("rendercue.confirm_render", icon=version_compat.get_icon('FILE_REFRESH'),
+                         text="Start Over With Your Changes")
+        else:
+            row = layout.row()
+            row.scale_y = 2.0
+            row.operator("rendercue.confirm_render", icon=version_compat.get_icon('RENDER_ANIMATION'),
+                         text="START RENDER QUEUE")
 
 class RENDERCUE_MT_apply_to_all_menu(bpy.types.Menu):
     bl_label = "Apply to All Jobs"

@@ -4,13 +4,13 @@
 
 **Sequence. Queue. Render.**
 
-![Blender Version](https://img.shields.io/badge/Blender-4.2%20--%205.0%2B-orange?logo=blender)
+![Blender Version](https://img.shields.io/badge/Blender-4.5%20LTS%20--%205.x-orange?logo=blender)
 [![License](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/Version-1.1.2-green)](CHANGELOG.md)
 
 RenderCue is the ultimate batch rendering solution for Blender, designed to bridge the gap between Scene Management and background execution. It provides a streamlined, professional interface to queue multiple scenes, override their settings per-job, and execute renders in the background—keeping your UI responsive so you can keep working.
 
-Built for modern pipelines, RenderCue fully supports **Blender 4.2 LTS through 5.0+**.
+Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5.x**.
 
 ## 🚀 Features
 
@@ -25,8 +25,9 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.2 LTS through 5
   - **Quality**: Override Samples and Cycles-specific settings (Denoising, Device, Time Limit, Persistent Data).
 - **Context Menus**: Right-click any job to duplicate, remove, or jump to its scene.
 - **Smart Validation**: Inline warnings alert you to potential issues (e.g., missing cameras) before you render.
+- **Renders what you see, and nothing you change later**: Pressing Render captures the file as it is, unsaved changes included. You can keep working, and even save, while it renders: your changes are used by the next render, never halfway through this one.
 - **Keeps going on failure**: If a job fails, the queue moves on to the next one. The job shows the reason, and **Log** opens that job's full render log.
-- **Resume**: Stop at any time. With **Overwrite** off in Output Properties, running the queue again skips frames that are already rendered.
+- **Stop and Resume**: Stop at any time, even by closing Blender. **Resume** continues where it stopped with the same version of the file, keeping finished frames. **Start Over With Your Changes** renders again with the file as it is now.
 - **Presets System**: Save your entire queue configuration to a JSON file to load later, or share between files.
 - **Notifications**:
   - **Desktop Notifications**: Native notifications on Windows, macOS and Linux when the queue finishes.
@@ -88,7 +89,7 @@ A job's **Output Path** override always wins. A scene queued more than once gets
 
 **Resuming a render**: turn off **Overwrite** in the scene's Output Properties, and frames that already exist are skipped. Re-running a half-finished queue then picks up where it stopped.
 
-Each job starts from the saved .blend file, so overrides from one job never carry over into the next.
+Each job starts from the same snapshot of the file, so overrides from one job never carry over into the next. While a render runs you'll see a hidden file named `.<your file>.rendercue.blend` next to your .blend: that's the snapshot. It's deleted when the render finishes, and kept after a stop so Resume can use it.
 
 ### Video Output (FFmpeg)
 

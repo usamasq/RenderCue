@@ -565,6 +565,34 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         default=False,
         options={'SKIP_SAVE'}
     )
+
+    # Snapshot and resume (see snapshot.py)
+    snapshot_label: bpy.props.StringProperty(
+        name="Snapshot Time",
+        description="When the file being rendered was captured",
+        default="",
+        options={'SKIP_SAVE'}
+    )
+
+    saved_during_render: bpy.props.BoolProperty(
+        name="Saved During Render",
+        description="The file was saved while the queue was rendering",
+        default=False,
+        options={'SKIP_SAVE'}
+    )
+
+    resume_run_dir: bpy.props.StringProperty(
+        name="Resumable Run",
+        description="Folder of a stopped render of this file that can be resumed",
+        default="",
+        options={'SKIP_SAVE'}
+    )
+
+    resume_label: bpy.props.StringProperty(
+        name="Resume Label",
+        default="",
+        options={'SKIP_SAVE'}
+    )
     
     current_job_index: bpy.props.IntProperty(
         name="Current Job Index",

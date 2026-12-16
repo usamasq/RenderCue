@@ -1,7 +1,7 @@
 """
 RenderCue Version Compatibility Module
 
-This module abstracts API differences between Blender versions (4.2 - 5.0+).
+This module abstracts API differences between Blender versions (4.5 LTS - 5.x).
 It provides helper functions for:
 - Checking Blender versions
 - Managing icon name changes
@@ -35,10 +35,10 @@ def get_engine_display_name(engine_id):
 
 def get_available_engines():
     """
-    Returns a list of available render engines for Blender 4.2+.
+    Returns a list of available render engines for Blender 4.5+.
     Returns list of tuples: (identifier, name, description)
     """
-    # Standard engines available in Blender 4.2+
+    # Standard engines available in Blender 4.5+
     return [
         ('CYCLES', "Cycles", "Path tracing renderer"),
         ('BLENDER_EEVEE', "Eevee", "Real-time renderer"),
@@ -46,14 +46,14 @@ def get_available_engines():
     ]
 
 def get_eevee_samples(scene):
-    """Gets Eevee samples count (Blender 4.2+ uses taa_render_samples)."""
+    """Gets Eevee samples count (taa_render_samples)."""
     try:
         return scene.eevee.taa_render_samples
     except AttributeError:
         return 64  # Default fallback
 
 def set_eevee_samples(scene, value):
-    """Sets Eevee samples count (Blender 4.2+ uses taa_render_samples)."""
+    """Sets Eevee samples count (taa_render_samples)."""
     try:
         scene.eevee.taa_render_samples = value
         return True

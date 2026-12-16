@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - python: "3.11"
-            bpy: "4.2.0"   # minimum supported Blender (LTS)
+            bpy: "4.5.*"   # minimum supported Blender (4.5 LTS)
           - python: "3.13"
             bpy: ""        # latest Blender
     steps:

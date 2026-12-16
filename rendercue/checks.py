@@ -14,6 +14,7 @@ import bpy
 
 from . import jobs as job_specs
 from . import paths
+from . import snapshot
 from . import version_compat
 
 Issue = namedtuple("Issue", "level job message")  # job: 1-based number or None
@@ -108,10 +109,14 @@ def check_queue(context):
     settings = context.window_manager.rendercue
     issues = []
 
+    # Unsaved changes are fine: the render uses a snapshot of the file as it
+    # is now (snapshot.py). The file only needs a place on disk.
     if not bpy.data.filepath:
-        issues.append(Issue(ERROR, None, "Save the .blend file first (renders run from the saved file)"))
-    elif bpy.data.is_dirty:
-        issues.append(Issue(WARNING, None, "Unsaved changes will be saved before rendering"))
+        issues.append(Issue(ERROR, None, "Save the file once, so RenderCue knows where your project is"))
+    else:
+        error = snapshot.folder_error(bpy.data.filepath)
+        if error:
+            issues.append(Issue(ERROR, None, error))
 
     enabled = [(i, j) for i, j in enumerate(settings.jobs) if getattr(j, "enabled", True)]
     if not enabled:

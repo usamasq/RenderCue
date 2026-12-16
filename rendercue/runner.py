@@ -10,6 +10,9 @@ timer, and tests call run_blocking(). Every run gets its own folder:
         job-01.status.json  written by the worker while it renders
         job-01.log          everything the worker's Blender printed
 
+Every job renders the run's snapshot (see snapshot.py), so a stopped run can
+be resumed later with exactly the same file: QueueRun.resume(run_dir, ...).
+
 Rules (docs/PLAN.md): one process per job, the queue keeps going when a job
 fails, and every job ends with an explicit state and reason.
 """
@@ -29,6 +32,9 @@ DONE_WITH_SKIPS = "DONE_WITH_SKIPS"
 FAILED = "FAILED"
 CANCELLED = "CANCELLED"
 FINAL_STATES = {DONE, DONE_WITH_SKIPS, FAILED, CANCELLED}
+FINISHED_OK = {DONE, DONE_WITH_SKIPS}
+# A run with a job in one of these states did not get to the end of the queue
+INTERRUPTED_STATES = {PENDING, RUNNING, CANCELLED}
 
 
 def blender_command(blender_binary):
@@ -71,14 +77,21 @@ def _last_error_line(log_path):
 class QueueRun:
     """Runs job specs sequentially, each in its own process."""
 
-    def __init__(self, blend_path, specs, run_dir, command_builder):
+    def __init__(self, blend_path, specs, run_dir, command_builder,
+                 source=None, snapshot_time=None):
+        """blend_path: the file the workers open (normally the snapshot).
+        source: the user's .blend the run belongs to (defaults to blend_path).
+        """
         self.blend_path = blend_path
+        self.source = source or blend_path
+        self.snapshot_time = snapshot_time
         self.run_dir = run_dir
         self.command_builder = command_builder
         self.specs = specs
+        self.resumed = False
         self.jobs = [{
             "id": s["id"], "label": s.get("label", s["id"]), "index": s.get("index", n),
-            "state": PENDING, "reason": "", "warnings": [],
+            "scene": s.get("scene", ""), "state": PENDING, "reason": "", "warnings": [],
             "frames_total": len(range(s["frame_start"], s["frame_end"] + 1, s.get("frame_step", 1))),
             "frames_done": 0, "frames_skipped": 0,
             "average_frame_seconds": 0.0, "output_dir": s.get("output_dir", ""),
@@ -92,6 +105,38 @@ class QueueRun:
         self.started_at = None
         self.ended_at = None
 
+    @classmethod
+    def resume(cls, run_dir, command_builder):
+        """Continue a stopped or interrupted run with the same snapshot.
+
+        Finished jobs are kept. Every other job runs again, keeping frames
+        already on disk (the worker turns Overwrite off for it and removes a
+        frame that may have been cut off while it was being written).
+        """
+        data = _read_json(os.path.join(run_dir, "run.json"))
+        if not data:
+            raise OSError(f"No run found in {run_dir}")
+        if not os.path.isfile(data.get("blend", "")):
+            raise OSError("The snapshot of this render is gone; start a new render")
+        specs, states = [], []
+        for job in data["jobs"]:
+            spec = _read_json(os.path.join(run_dir, f"{job['id']}.json"))
+            if spec is None:
+                raise OSError(f"Job file missing: {job['id']}.json")
+            if job["state"] not in FINISHED_OK:
+                status = _read_json(os.path.join(run_dir, f"{job['id']}.status.json")) or {}
+                spec["resume"] = {"after": data.get("started_at") or 0,
+                                  "partial_frame": status.get("current_frame")}
+            specs.append(spec)
+            states.append(job)
+        run = cls(data["blend"], specs, run_dir, command_builder,
+                  source=data.get("source"), snapshot_time=data.get("snapshot_time"))
+        run.resumed = True
+        for job, old in zip(run.jobs, states):
+            if old["state"] in FINISHED_OK:
+                job.update(old)  # keep results of finished jobs
+        return run
+
     # --- lifecycle --------------------------------------------------------
 
     def start(self):
@@ -102,6 +147,11 @@ class QueueRun:
         self.started_at = time.time()
         self._start_next()
         self._save_summary()
+
+    @property
+    def interrupted(self):
+        """True when the queue did not get to the end (stopped or cut off)."""
+        return any(j["state"] in INTERRUPTED_STATES for j in self.jobs)
 
     def poll(self):
         """Advance the run. Returns True while jobs are still running."""
@@ -165,7 +215,7 @@ class QueueRun:
             "frames_done": sum(j["frames_done"] for j in self.jobs),
             "frames_skipped": sum(j["frames_skipped"] for j in self.jobs),
             "failed": sum(1 for j in self.jobs if j["state"] == FAILED),
-            "done": sum(1 for j in self.jobs if j["state"] in (DONE, DONE_WITH_SKIPS)),
+            "done": sum(1 for j in self.jobs if j["state"] in FINISHED_OK),
             "cancelled": sum(1 for j in self.jobs if j["state"] == CANCELLED),
         }
 
@@ -176,15 +226,23 @@ class QueueRun:
 
     def _start_next(self):
         self.current += 1
+        # A resumed run keeps the jobs that already finished
+        while not self.finished and self.jobs[self.current]["state"] in FINISHED_OK:
+            self.current += 1
         if self.finished:
             self.ended_at = time.time()
             return
         job, spec = self.jobs[self.current], self.specs[self.current]
         cmd = self.command_builder(self.blend_path, self._path(spec["id"], ".json"),
                                    self._path(spec["id"], ".status.json"))
-        job["state"] = RUNNING
-        job["started_at"] = time.time()
-        self._log_file = open(job["log"], "w", encoding="utf-8", errors="replace")
+        job.update(state=RUNNING, reason="", warnings=[], frames_done=0, frames_skipped=0,
+                   started_at=time.time(), ended_at=None)
+        resuming = "resume" in spec
+        self._log_file = open(job["log"], "a" if resuming else "w",
+                              encoding="utf-8", errors="replace")
+        if resuming:
+            self._log_file.write("\n\n===== Resumed " + time.strftime("%Y-%m-%d %H:%M:%S")
+                                 + " =====\n")
         self._log_file.write("$ " + " ".join(cmd) + "\n\n")
         self._log_file.flush()
         try:
@@ -223,7 +281,9 @@ class QueueRun:
             self._log_file = None
 
     def _save_summary(self):
-        data = {"blend": self.blend_path, "started_at": self.started_at,
+        data = {"blend": self.blend_path, "source": self.source,
+                "snapshot_time": self.snapshot_time, "resumed": self.resumed,
+                "started_at": self.started_at,
                 "ended_at": self.ended_at, "cancelled": self.cancelled,
                 "jobs": self.jobs, "totals": self.counts()}
         tmp = os.path.join(self.run_dir, "run.json.tmp")
@@ -233,3 +293,37 @@ class QueueRun:
             os.replace(tmp, os.path.join(self.run_dir, "run.json"))
         except OSError:
             pass
+
+
+def find_resumable(runs_root, source_blend):
+    """The run folder of this file's last render if it can be resumed, or None.
+
+    Only the newest run of a file counts: a new render replaces the file's
+    snapshot, so older runs can no longer be resumed faithfully.
+    """
+    source_blend = os.path.normcase(os.path.abspath(source_blend))
+    newest = None
+    try:
+        names = os.listdir(runs_root)
+    except OSError:
+        return None
+    for name in names:
+        data = _read_json(os.path.join(runs_root, name, "run.json"))
+        if not data or os.path.normcase(os.path.abspath(data.get("source") or "")) != source_blend:
+            continue
+        key = data.get("started_at") or 0
+        if newest is None or key > newest[0]:
+            newest = (key, name, data)
+    if newest is None:
+        return None
+    _, name, data = newest
+    if not any(j.get("state") in INTERRUPTED_STATES for j in data.get("jobs", [])):
+        return None
+    if not os.path.isfile(data.get("blend", "")):
+        return None
+    return os.path.join(runs_root, name)
+
+
+def read_run(run_dir):
+    """The run.json summary of a run folder, or None."""
+    return _read_json(os.path.join(run_dir, "run.json"))

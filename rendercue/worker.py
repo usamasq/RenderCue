@@ -179,6 +179,9 @@ def _run_job(spec, status):
     is_movie = compat.scene_is_movie_output(scene)
     frames_total = 1 if is_movie else len(range(start, end + 1, step))
     os.makedirs(os.path.dirname(scene.render.frame_path(frame=start)) or ".", exist_ok=True)
+    resume = spec.get("resume") if not is_movie else None
+    if resume:
+        _prepare_resume(scene, resume)
 
     status.update(frames_total=len(range(start, end + 1, step)))
     log(f"Rendering '{scene_name}' frames {start}-{end} step {step} "
@@ -210,6 +213,25 @@ def _run_job(spec, status):
     return _finish(spec, scene, status, rendered["count"], frames_total, is_movie)
 
 
+def _prepare_resume(scene, resume):
+    """Keep the frames a stopped run already wrote, re-render the rest.
+
+    The frame that was rendering when the run stopped may have been cut off
+    while it was written, so it is removed, but only if this run wrote it.
+    """
+    scene.render.use_overwrite = False
+    frame = resume.get("partial_frame")
+    if frame is None:
+        return
+    path = scene.render.frame_path(frame=frame)
+    try:
+        if os.path.isfile(path) and os.path.getmtime(path) >= resume.get("after", 0):
+            os.remove(path)
+            log(f"Removed frame {frame}, which may be incomplete: {path}")
+    except OSError as e:
+        log(f"Could not remove possibly incomplete frame {path}: {e}")
+
+
 def _finish(spec, scene, status, rendered, frames_total, is_movie):
     """Decide the final state from what was actually written."""
     if is_movie:
@@ -234,8 +256,13 @@ def _finish(spec, scene, status, rendered, frames_total, is_movie):
         status.update(state=FAILED, ended_at=time.time(), frames_skipped=skipped,
                       reason=f"Only {rendered} of {frames_total} frames were rendered")
         return 1
-    state = DONE_WITH_SKIPS if skipped else DONE
-    reason = f"{skipped} existing frame(s) skipped (Overwrite is off)" if skipped else ""
+    if spec.get("resume"):
+        # Frames kept from before the stop are expected, not a warning
+        state = DONE
+        reason = f"Resumed: {skipped} frame(s) were already rendered" if skipped else ""
+    else:
+        state = DONE_WITH_SKIPS if skipped else DONE
+        reason = f"{skipped} existing frame(s) skipped (Overwrite is off)" if skipped else ""
     status.update(state=state, reason=reason, frames_skipped=skipped, ended_at=time.time())
     log(f"Finished: {rendered} rendered, {skipped} skipped")
     return 0
