@@ -7,11 +7,8 @@ and managing the queue.
 """
 
 import bpy
-import logging
 import os
-import json
 from . import storage
-from .properties import get_available_renderers
 from . import ui_helpers
 from . import paths
 from . import checks
@@ -159,226 +156,6 @@ class RENDERCUE_OT_populate_all(bpy.types.Operator):
             self.report({'WARNING'}, "No new renderable scenes found (3D scenes need a camera)")
             
         return {'FINISHED'}
-
-class RENDERCUE_OT_apply_override_to_all(bpy.types.Operator):
-    """Copy settings to all jobs in the queue."""
-    bl_idname = "rendercue.apply_override_to_all"
-    bl_label = "Apply to All"
-    bl_description = "Copy selected settings to all jobs in the queue"
-    bl_options = {'REGISTER', 'UNDO'}
-    
-    # Internal props to know what was clicked
-    data_path_bool: bpy.props.StringProperty()
-    data_path_val: bpy.props.StringProperty()
-    
-    # Selection props
-    apply_output: bpy.props.BoolProperty(name="Output Path")
-    apply_frame_range: bpy.props.BoolProperty(name="Frame Range")
-    apply_resolution: bpy.props.BoolProperty(name="Resolution")
-    apply_samples: bpy.props.BoolProperty(name="Samples")
-    apply_camera: bpy.props.BoolProperty(name="Camera")
-    apply_engine: bpy.props.BoolProperty(name="Render Engine")
-    apply_device: bpy.props.BoolProperty(name="Device")
-    apply_view_layer: bpy.props.BoolProperty(name="View Layer")
-    apply_frame_step: bpy.props.BoolProperty(name="Frame Step")
-    apply_format: bpy.props.BoolProperty(name="Format")
-    apply_transparent: bpy.props.BoolProperty(name="Transparent")
-    apply_compositor: bpy.props.BoolProperty(name="Compositor")
-    apply_denoising: bpy.props.BoolProperty(name="Denoising")
-    apply_time_limit: bpy.props.BoolProperty(name="Time Limit")
-    apply_persistent_data: bpy.props.BoolProperty(name="Persistent Data")
-
-    def invoke(self, context, event):
-        """Show confirmation dialog with checkboxes."""
-        settings = context.window_manager.rendercue
-        if not settings.jobs:
-            return {'CANCELLED'}
-            
-        # Reset all to False first
-        for prop in self.__annotations__:
-            if prop.startswith("apply_"):
-                setattr(self, prop, False)
-            
-        # If triggered from a specific button (data_path_bool set), pre-select ONLY that one
-        if self.data_path_bool:
-            clicked_prop = self.data_path_bool.replace("override_", "apply_")
-            if hasattr(self, clicked_prop):
-                setattr(self, clicked_prop, True)
-        else:
-            # Otherwise pre-select ALL active overrides (legacy behavior)
-            source_job = settings.jobs[settings.active_job_index]
-            
-            # Mapping: (Apply Prop, Source Bool Prop)
-            mappings = [
-                ("apply_output", "override_output"),
-                ("apply_frame_range", "override_frame_range"),
-                ("apply_resolution", "override_resolution"),
-                ("apply_samples", "override_samples"),
-                ("apply_camera", "override_camera"),
-                ("apply_engine", "override_engine"),
-                ("apply_device", "override_device"),
-                ("apply_view_layer", "override_view_layer"),
-                ("apply_frame_step", "override_frame_step"),
-                ("apply_format", "override_format"),
-                ("apply_transparent", "override_transparent"),
-                ("apply_compositor", "override_compositor"),
-                ("apply_denoising", "override_denoising"),
-                ("apply_time_limit", "override_time_limit"),
-                ("apply_persistent_data", "override_persistent_data"),
-            ]
-            
-            for apply_prop, source_bool in mappings:
-                if getattr(source_job, source_bool, False):
-                    setattr(self, apply_prop, True)
-                
-        return context.window_manager.invoke_props_dialog(self, width=300)
-
-    def draw(self, context):
-        layout = self.layout
-        settings = context.window_manager.rendercue
-        source_job = settings.jobs[settings.active_job_index]
-        
-        layout.label(text="Select overrides to apply to all jobs:", icon=version_compat.get_icon('DUPLICATE'))
-        layout.separator()
-        
-        col = layout.column(align=True)
-        
-        # Only show options that are currently active on the source job
-        # Mapping: (Apply Prop, Source Bool Prop, Label)
-        mappings = [
-            ("apply_output", "override_output", "Output Path"),
-            ("apply_frame_range", "override_frame_range", "Frame Range"),
-            ("apply_resolution", "override_resolution", "Resolution"),
-            ("apply_samples", "override_samples", "Samples"),
-            ("apply_camera", "override_camera", "Camera"),
-            ("apply_engine", "override_engine", "Render Engine"),
-            ("apply_device", "override_device", "Device"),
-            ("apply_view_layer", "override_view_layer", "View Layer"),
-            ("apply_frame_step", "override_frame_step", "Frame Step"),
-            ("apply_format", "override_format", "Format"),
-            ("apply_transparent", "override_transparent", "Transparent"),
-            ("apply_compositor", "override_compositor", "Compositor"),
-            ("apply_denoising", "override_denoising", "Denoising"),
-            ("apply_time_limit", "override_time_limit", "Time Limit"),
-            ("apply_persistent_data", "override_persistent_data", "Persistent Data"),
-        ]
-        
-        has_options = False
-        for apply_prop, source_bool, label in mappings:
-            if getattr(source_job, source_bool, False):
-                col.prop(self, apply_prop, text=label)
-                has_options = True
-                
-        if not has_options:
-            layout.label(text="No active overrides on this job.", icon=version_compat.get_icon('INFO'))
-
-    def execute(self, context):
-        """Execute the operator."""
-        settings = context.window_manager.rendercue
-        
-        if not settings.jobs:
-            return {'CANCELLED'}
-            
-        source_job = settings.jobs[settings.active_job_index]
-        
-        # Mapping: Apply Prop -> (Bool Prop, Value Prop, Metadata Key)
-        mappings = {
-            "apply_output": ("override_output", "output_path", "output"),
-            "apply_frame_range": ("override_frame_range", "frame_range", "frame_range"),
-            "apply_resolution": ("override_resolution", "resolution_scale", "resolution"),
-            "apply_samples": ("override_samples", "samples", "samples"),
-            "apply_camera": ("override_camera", "camera", "camera"),
-            "apply_engine": ("override_engine", "render_engine", "engine"),
-            "apply_device": ("override_device", "device", "device"),
-            "apply_view_layer": ("override_view_layer", "view_layer", "view_layer"),
-            "apply_frame_step": ("override_frame_step", "frame_step", "frame_step"),
-            "apply_format": ("override_format", "render_format", "format"),
-            "apply_transparent": ("override_transparent", "film_transparent", "transparent"),
-            "apply_compositor": ("override_compositor", "use_compositor", "compositor"),
-            "apply_denoising": ("override_denoising", "use_denoising", "denoising"),
-            "apply_time_limit": ("override_time_limit", "time_limit", "time_limit"),
-            "apply_persistent_data": ("override_persistent_data", "use_persistent_data", "persistent_data"),
-        }
-        
-        applied_count = 0
-        skipped_count = 0
-        
-        for apply_prop, (bool_prop, val_prop, meta_key) in mappings.items():
-            if getattr(self, apply_prop):
-                
-                # Get value from source
-                override_enabled = getattr(source_job, bool_prop)
-                
-                # Check metadata for smart application
-                meta = ui_helpers.OVERRIDE_METADATA.get(meta_key)
-                apply_type = meta['apply'] if meta else 'universal'
-                
-                # Special case for frame_range (value copy)
-                if meta_key == "frame_range":
-                    frame_start = source_job.frame_start
-                    frame_end = source_job.frame_end
-                    
-                    for job in settings.jobs:
-                        setattr(job, bool_prop, override_enabled)
-                        if override_enabled:
-                            job.frame_start = frame_start
-                            job.frame_end = frame_end
-                            if job.frame_end < job.frame_start:
-                                job.frame_end = job.frame_start
-                            applied_count += 1
-                else:
-                    override_value = getattr(source_job, val_prop)
-                    
-                    for job in settings.jobs:
-                        # Smart Check
-                        should_apply = True
-                        if apply_type == 'smart_camera' and override_enabled:
-                            if not source_job.camera:
-                                should_apply = False
-                            elif job.scene and source_job.camera.name not in job.scene.objects:
-                                should_apply = False
-                                skipped_count += 1
-                                
-                        elif apply_type == 'smart_view_layer' and override_enabled:
-                             if job.scene and source_job.view_layer not in [vl.name for vl in job.scene.view_layers]:
-                                should_apply = False
-                                skipped_count += 1
-
-                        if should_apply:
-                            setattr(job, bool_prop, override_enabled)
-                            if override_enabled:
-                                setattr(job, val_prop, override_value)
-                            applied_count += 1
-        
-        msg = f"Applied settings to {applied_count} jobs"
-        if skipped_count > 0:
-            msg += f" (skipped {skipped_count} incompatible)"
-            
-        self.report({'INFO'}, msg)
-        return {'FINISHED'}
-
-class RENDERCUE_OT_remove_override(bpy.types.Operator):
-    """Remove a specific override from the active job."""
-    bl_idname = "rendercue.remove_override"
-    bl_label = "Remove Override"
-    bl_description = "Remove this override from the active job"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    data_path_bool: bpy.props.StringProperty(name="Boolean Property Path")
-
-    def execute(self, context):
-        settings = context.window_manager.rendercue
-        if not settings.jobs or settings.active_job_index < 0:
-            return {'CANCELLED'}
-            
-        job = settings.jobs[settings.active_job_index]
-        
-        if hasattr(job, self.data_path_bool):
-            setattr(job, self.data_path_bool, False)
-            self.report({'INFO'}, "Override removed")
-            return {'FINISHED'}
-            
-        return {'CANCELLED'}
 
 class RENDERCUE_OT_open_output_folder(bpy.types.Operator):
     """Open the global output directory in the OS file explorer."""
@@ -670,33 +447,6 @@ class RENDERCUE_OT_open_job_log(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class RENDERCUE_OT_browse_path(bpy.types.Operator):
-    """Browse for a directory path."""
-    bl_idname = "rendercue.browse_path"
-    bl_label = "Browse"
-    bl_description = "Browse for directory"
-    
-    filepath: bpy.props.StringProperty(subtype="DIR_PATH")
-    target_property: bpy.props.StringProperty()
-    
-    def execute(self, context):
-        """Execute the operator."""
-        settings = context.window_manager.rendercue
-        if self.filepath:
-            if self.target_property == "global_output_path":
-                settings.global_output_path = self.filepath
-            elif self.target_property == "job_output_path":
-                if settings.jobs and settings.active_job_index >= 0:
-                     settings.jobs[settings.active_job_index].output_path = self.filepath
-        return {'FINISHED'}
-
-    def invoke(self, context, event):
-        """Invoke the file selector."""
-        context.window_manager.fileselect_add(self)
-        return {'RUNNING_MODAL'}
-
-
-
 class RENDERCUE_OT_confirm_render(bpy.types.Operator):
     """Show pre-render confirmation dialog with job details and validation"""
     bl_idname = "rendercue.confirm_render"
@@ -776,7 +526,8 @@ class RENDERCUE_OT_confirm_render(bpy.types.Operator):
             icon = 'CHECKMARK' if details['is_valid'] else 'ERROR'
             if job.render_status == 'COMPLETED': icon = 'FILE_TICK'
             
-            header.label(text=f"{i+1}. {details['scene_name']}", icon=version_compat.get_icon(icon))
+            header.label(text=f"{i+1}. {details['scene_name']}  \u00b7  {details['profile_display']}",
+                         icon=version_compat.get_icon(icon))
             
             # Details Column
             content = job_box.column(align=True)
@@ -839,67 +590,6 @@ class RENDERCUE_OT_confirm_render(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class RENDERCUE_OT_show_summary_popup(bpy.types.Operator):
-    """Show a modal popup with render summary."""
-    bl_idname = "rendercue.show_summary_popup"
-    bl_label = "Render Complete"
-    bl_description = "Show render summary"
-    bl_options = {'INTERNAL'}
-    
-    def invoke(self, context, event):
-        # Use invoke_props_dialog for proper dialog closure
-        return context.window_manager.invoke_props_dialog(self, width=400)
-        
-    def draw(self, context):
-        layout = self.layout
-        settings = context.window_manager.rendercue
-        
-        # Title
-        row = layout.row()
-        row.label(text="Render Job Completed", icon=version_compat.get_icon('CHECKMARK'))
-        
-        layout.separator()
-        
-        # Stats
-        box = layout.box()
-        col = box.column(align=True)
-        
-        row = col.row()
-        row.alignment = 'LEFT'
-        row.label(text=f"Total Time: {settings.summary_render_time}")
-        
-        row = col.row()
-        row.alignment = 'LEFT'
-        row.label(text=f"Frames: {settings.summary_total_frames}")
-        
-        row = col.row()
-        row.alignment = 'LEFT'
-        row.label(text=f"Jobs: {settings.summary_successful_jobs} / {settings.summary_total_jobs}")
-        
-        if settings.summary_failed_jobs > 0:
-            row = col.row()
-            row.alert = True
-            row.label(text=f"Failed: {settings.summary_failed_jobs}", icon=version_compat.get_icon('ERROR'))
-            
-        layout.separator()
-        
-        # Prompt
-        row = layout.row()
-        row.alignment = 'CENTER'
-        row.label(text="Open output folder?", icon=version_compat.get_icon('FILE_FOLDER'))
-        
-    def execute(self, context):
-        settings = context.window_manager.rendercue
-        output_path = settings.summary_output_path
-        
-        if output_path and os.path.exists(output_path):
-            bpy.ops.wm.path_open(filepath=output_path)
-        else:
-            # Fallback to the open_output_folder operator if path is invalid
-            bpy.ops.rendercue.open_output_folder()
-        
-        return {'FINISHED'}
-
 class RENDERCUE_OT_clear_status(bpy.types.Operator):
     """Clear the last render status message."""
     bl_idname = "rendercue.clear_status"
@@ -935,8 +625,6 @@ classes = (
     RENDERCUE_OT_move_job_to_top,
     RENDERCUE_OT_move_job_to_bottom,
     RENDERCUE_OT_populate_all,
-    RENDERCUE_OT_apply_override_to_all,
-    RENDERCUE_OT_remove_override,
     RENDERCUE_OT_open_output_folder,
     RENDERCUE_OT_validate_queue,
     RENDERCUE_OT_save_preset,
@@ -944,9 +632,7 @@ classes = (
     RENDERCUE_OT_switch_to_job_scene,
     RENDERCUE_OT_stop_render,
     RENDERCUE_OT_open_job_log,
-    RENDERCUE_OT_browse_path,
     RENDERCUE_OT_load_data,
-    RENDERCUE_OT_show_summary_popup,
 
     RENDERCUE_OT_clear_status,
     RENDERCUE_OT_confirm_render,

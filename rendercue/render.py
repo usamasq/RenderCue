@@ -19,7 +19,6 @@ import bpy
 from bpy.app.handlers import persistent
 
 from . import jobs as job_specs
-from . import paths
 from . import runner as queue_runner
 from . import snapshot
 from .notifications import send_webhook, show_notification
@@ -128,7 +127,6 @@ class _RunMonitor:
         settings.stop_requested = False
         settings.pause_requested = False
         settings.current_job_is_video = False
-        settings.has_preview_image = False
         settings.saved_during_render = False
         settings.snapshot_label = _time_label(run.snapshot_time)
         settings.total_jobs_count = len(run.specs)
@@ -229,13 +227,6 @@ class _RunMonitor:
         duration = _format_duration((run.ended_at or time.time()) - (run.started_at or time.time()))
         failed = [j for j in run.jobs if j["state"] == queue_runner.FAILED]
 
-        settings.summary_total_jobs = len(run.jobs)
-        settings.summary_successful_jobs = totals["done"]
-        settings.summary_failed_jobs = totals["failed"]
-        settings.summary_total_frames = totals["frames_done"]
-        settings.summary_render_time = duration
-        settings.summary_blend_file = os.path.basename(bpy.data.filepath)
-        settings.summary_output_path = paths.common_output_dir(settings)
         settings.completion_statusbar_timestamp = time.time()
 
         # Keep the snapshot only while the run can still be resumed
@@ -275,8 +266,6 @@ class _RunMonitor:
             send_webhook(prefs.webhook_url, message, title=title,
                          color=0xff0000 if failed else 0x00ff00)
 
-        if not run.paused:
-            bpy.app.timers.register(_show_summary, first_interval=0.1)
         _tag_redraw(context)
         return {'FINISHED'}
 
@@ -303,7 +292,7 @@ class RENDERCUE_OT_batch_render(_RunMonitor, bpy.types.Operator):
             self.report({'WARNING'}, "No enabled jobs to render")
             return {'CANCELLED'}
 
-        error = snapshot.folder_error(bpy.data.filepath)
+        error = snapshot.folder_error(bpy.data.filepath) or snapshot.space_error(bpy.data.filepath)
         if error:
             self.report({'ERROR'}, error)
             return {'CANCELLED'}
@@ -375,6 +364,32 @@ class RENDERCUE_OT_resume_render(_RunMonitor, bpy.types.Operator):
         return self._begin(context, run)
 
 
+class RENDERCUE_OT_discard_resume(bpy.types.Operator):
+    """Forget the stopped render and delete its copy of the file"""
+
+    bl_idname = "rendercue.discard_resume"
+    bl_label = "Discard Stopped Render"
+    bl_description = ("Forget the stopped render and delete the copy of the file it kept for "
+                      "Resume. Rendered frames are kept")
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        settings = context.window_manager.rendercue
+        return bool(settings.resume_run_dir) and not settings.is_rendering
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        settings = context.window_manager.rendercue
+        data = queue_runner.read_run(settings.resume_run_dir) or {}
+        snapshot.remove(data.get("blend", ""))
+        refresh_resumable(context)
+        _tag_redraw(context)
+        return {'FINISHED'}
+
+
 @persistent
 def _on_save_post(*_args):
     """Saving while a queue renders: tell the user the render won't use it."""
@@ -397,15 +412,8 @@ def _deferred_refresh():
     return None
 
 
-def _show_summary():
-    try:
-        bpy.ops.rendercue.show_summary_popup('INVOKE_DEFAULT')
-    except Exception:
-        pass
-    return None
-
-
-_CLASSES = (RENDERCUE_OT_batch_render, RENDERCUE_OT_pause_render, RENDERCUE_OT_resume_render)
+_CLASSES = (RENDERCUE_OT_batch_render, RENDERCUE_OT_pause_render, RENDERCUE_OT_resume_render,
+            RENDERCUE_OT_discard_resume)
 
 
 def register():

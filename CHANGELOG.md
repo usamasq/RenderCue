@@ -16,6 +16,10 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 
 ### Changed
 
+- **A simpler panel in Properties → Output**: the job list, then the selected job's problems, profile, "Adjust This Job", frames, camera and output, with the less common settings under **More**. Render menu entries: Add Scene to RenderCue, Render RenderCue Queue, Resume.
+- **The confirm dialog shows each job's profile** and the size and frame count the profile renders.
+- **Disk space check**: rendering stops before it starts when there isn't room for the copy of the file next to the .blend.
+- **Discard** a stopped render you won't resume, to delete the copy of the file it kept.
 - **RenderCue no longer saves your file** before rendering. Previously the confirm dialog saved it without asking.
 - **Requires Blender 4.5 LTS or newer.**
 - **One Blender process per job**: Each job runs in its own background Blender that opens the saved file and uses Blender's own Render Animation. A crash or error in one job no longer stops the queue, and jobs can never affect each other.
@@ -27,6 +31,7 @@ The core has been rebuilt as the foundation for 2.0 (see `docs/PLAN.md`).
 
 ### Removed
 
+- The **3D Viewport panel**, the **Dashboard** sub-panel, the **live preview thumbnail**, the **summary popup** and **Apply to All**. Progress is in the status bar, and results are on each job.
 - The **Draft / Production quick presets**, replaced by render profiles. "Presets" (saving the queue to a file) is now called **Queue File**.
 - The "Renumber frame step output" preference.
 

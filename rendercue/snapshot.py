@@ -16,6 +16,7 @@ the wrong place (verified on Blender 4.2 and 5.3).
 """
 
 import os
+import shutil
 import sys
 
 import bpy
@@ -36,6 +37,23 @@ def folder_error(blend_path):
         return f"The folder of the .blend file no longer exists: {folder}"
     if not os.access(folder, os.W_OK):
         return f"Can't write to the folder of the .blend file: {folder}"
+    return ""
+
+
+def space_error(blend_path, margin=2.0):
+    """'' or why there's no room for the snapshot next to the .blend.
+
+    The copy is about the size of the saved file (unsaved changes can make it
+    larger), so ask for twice that, plus 100 MB for the renders to start.
+    """
+    try:
+        needed = int(os.path.getsize(blend_path) * margin) + 100 * 1024 * 1024
+        free = shutil.disk_usage(os.path.dirname(blend_path)).free
+    except OSError:
+        return ""
+    if free < needed:
+        return (f"Not enough disk space next to the .blend file to render: "
+                f"{free // 2**20} MB free, about {needed // 2**20} MB needed")
     return ""
 
 

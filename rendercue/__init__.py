@@ -1,13 +1,11 @@
 """
 RenderCue Blender Addon
 
-RenderCue is a powerful batch rendering and queue management tool for Blender.
-It supports:
-- Multi-scene queuing
-- Job-specific overrides (resolution, samples, camera, etc.)
-- Background rendering
-- Progress monitoring
-- Version compatibility (Blender 3.0 - 5.0+)
+RenderCue renders a queue of scenes in the background, one Blender process
+per job, from a snapshot of the file taken when Render is pressed.
+- Render profiles (Preview / Draft / Final) per job
+- Pause, Stop and Resume; progress in the status bar
+- Blender 4.5 LTS and newer
 
 This module handles the registration of all addon components.
 """
@@ -25,7 +23,7 @@ bl_info = {
     "author": "Usama Bin Shahid",
     "version": (1, 2, 0),
     "blender": (4, 5, 0),
-    "location": "Properties > Render > RenderCue | 3D Viewport > RenderCue",
+    "location": "Properties > Output > RenderCue | Render menu",
     "description": "Sequence. Queue. Render. Support development: https://www.patreon.com/c/usamasq",
     "warning": "",
     "doc_url": "",

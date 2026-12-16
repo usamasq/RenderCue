@@ -115,7 +115,7 @@ def check_queue(context):
     if not bpy.data.filepath:
         issues.append(Issue(ERROR, None, "Save the file once, so RenderCue knows where your project is"))
     else:
-        error = snapshot.folder_error(bpy.data.filepath)
+        error = snapshot.folder_error(bpy.data.filepath) or snapshot.space_error(bpy.data.filepath)
         if error:
             issues.append(Issue(ERROR, None, error))
 

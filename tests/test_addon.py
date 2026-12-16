@@ -202,7 +202,11 @@ def test_panel_icons_exist(project, addon):
     for name in ("ui.py", "operators.py"):
         with open(os.path.join(os.path.dirname(rendercue.__file__), name)) as f:
             src += f.read()
-    used = set(re.findall(r"get_icon\('([A-Z0-9_]+)'\)", src))
+    used = set()
+    for call in re.findall(r"(?:get_icon|_icon)\(([^()]*)\)", src):
+        used.update(re.findall(r"'([A-Z][A-Z0-9_]+)'", call))
+    used.update(re.findall(r"icon = '([A-Z][A-Z0-9_]+)'", src))
+    assert len(used) > 20
     missing = sorted(i for i in used if version_compat.get_icon(i) not in known)
     assert not missing, missing
 

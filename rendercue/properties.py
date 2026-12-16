@@ -27,20 +27,17 @@ def update_frame_range(self, context):
 
 def update_override_engine(self, context):
     if self.override_engine:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             self.render_engine = self.scene.render.engine
 
 def update_override_view_layer(self, context):
     if self.override_view_layer:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene and self.scene.view_layers:
             # Default to the first one as we can't know the "active" one easily from here
             self.view_layer = self.scene.view_layers[0].name
 
 def update_override_camera(self, context):
     if self.override_camera:
-        context.window_manager.rendercue.ui_show_job_output = True
         if self.scene and self.scene.camera:
             self.camera = self.scene.camera
 
@@ -54,33 +51,28 @@ def _seed_from_profile(job, field, attr):
 
 def update_override_frame_step(self, context):
     if self.override_frame_step:
-        context.window_manager.rendercue.ui_show_dimensions = True
         if self.scene:
             self.frame_step = self.scene.frame_step
         _seed_from_profile(self, "frame_step", "frame_step")
 
 def update_override_transparent(self, context):
     if self.override_transparent:
-        context.window_manager.rendercue.ui_show_job_output = True
         if self.scene:
             self.film_transparent = self.scene.render.film_transparent
 
 def update_override_compositor(self, context):
     if self.override_compositor:
-        context.window_manager.rendercue.ui_show_job_output = True
         if self.scene:
             self.use_compositor = self.scene.render.use_compositing
 
 def update_override_frame_range(self, context):
     if self.override_frame_range:
-        context.window_manager.rendercue.ui_show_dimensions = True
         if self.scene:
             self.frame_start = self.scene.frame_start
             self.frame_end = self.scene.frame_end
 
 def update_override_device(self, context):
     if self.override_device:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             engine = self.scene.render.engine
             if self.override_engine:
@@ -94,7 +86,6 @@ def update_override_device(self, context):
 
 def update_override_time_limit(self, context):
     if self.override_time_limit:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             engine = self.scene.render.engine
             if self.override_engine:
@@ -108,7 +99,6 @@ def update_override_time_limit(self, context):
 
 def update_override_persistent_data(self, context):
     if self.override_persistent_data:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             # This is a general render setting but often associated with Cycles performance
             try:
@@ -117,19 +107,24 @@ def update_override_persistent_data(self, context):
                 pass
 
 def update_override_output(self, context):
-    if self.override_output:
-        context.window_manager.rendercue.ui_show_job_output = True
+    # Start from the folder the job writes to now (without the profile folder,
+    # which is added on top of any output path)
+    if self.override_output and self.scene and not self.output_path:
+        from . import paths
+        try:
+            self.output_path = paths.resolve_job_output(
+                context.window_manager.rendercue, {"profile": "Final"}, self.scene)[0]
+        except Exception:
+            pass
 
 def update_override_resolution(self, context):
     if self.override_resolution:
-        context.window_manager.rendercue.ui_show_dimensions = True
         if self.scene:
             self.resolution_scale = self.scene.render.resolution_percentage
         _seed_from_profile(self, "resolution_percentage", "resolution_scale")
 
 def update_override_samples(self, context):
     if self.override_samples:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             # Determine effective engine
             engine = self.scene.render.engine
@@ -144,7 +139,6 @@ def update_override_samples(self, context):
 
 def update_override_format(self, context):
     if self.override_format:
-        context.window_manager.rendercue.ui_show_format = True
         if self.scene:
             from . import version_compat
             
@@ -162,7 +156,6 @@ def update_override_format(self, context):
 
 def update_override_denoising(self, context):
     if self.override_denoising:
-        context.window_manager.rendercue.ui_show_render = True
         if self.scene:
             # Only relevant for Cycles usually, but check effective engine
             engine = self.scene.render.engine
@@ -529,11 +522,6 @@ class RenderCueSettings(bpy.types.PropertyGroup):
     active_job_index: bpy.props.IntProperty(name="Active Job Index", default=0, options={'SKIP_SAVE'})
     
     # Dynamic key for preview collection to force UI updates
-    preview_icon_key: bpy.props.StringProperty(
-        name="Preview Icon Key",
-        default="thumbnail",
-        options={'HIDDEN', 'SKIP_SAVE'}
-    )
     
     output_location: bpy.props.EnumProperty(
         name="Output Location",
@@ -672,18 +660,7 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         options={'SKIP_SAVE'}
     )
     
-    last_rendered_frame: bpy.props.StringProperty(
-        name="Last Rendered Frame",
-        subtype='FILE_PATH',
-        default="",
-        options={'SKIP_SAVE'}
-    )
     
-    has_preview_image: bpy.props.BoolProperty(
-        name="Has Preview",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
     
     last_render_status: bpy.props.EnumProperty(
         name="Last Render Status",
@@ -711,43 +688,15 @@ class RenderCueSettings(bpy.types.PropertyGroup):
         options={'SKIP_SAVE'}
     )
 
-    summary_total_jobs: bpy.props.IntProperty(name="Total Jobs", default=0, options={'SKIP_SAVE'})
-    summary_successful_jobs: bpy.props.IntProperty(name="Successful Jobs", default=0, options={'SKIP_SAVE'})
-    summary_failed_jobs: bpy.props.IntProperty(name="Failed Jobs", default=0, options={'SKIP_SAVE'})
-    summary_total_frames: bpy.props.IntProperty(name="Total Frames Rendered", default=0, options={'SKIP_SAVE'})
-    summary_render_time: bpy.props.StringProperty(name="Total Render Time", default="", options={'SKIP_SAVE'})
-    summary_blend_file: bpy.props.StringProperty(name="Blend File", default="", options={'SKIP_SAVE'})
-    summary_output_path: bpy.props.StringProperty(name="Summary Output Path", default="", options={'SKIP_SAVE'})
 
     # Queue Preview UI State
-    show_queue_preview: bpy.props.BoolProperty(
-        name="Show Queue Preview",
-        default=True,
-        description="Show mini queue status during rendering",
-        options={'SKIP_SAVE'}
-    )
 
     # UI State (Collapse/Expand)
     ui_show_global_output: bpy.props.BoolProperty(name="Show Global Output", default=False, options={'SKIP_SAVE'})
     ui_show_job_output: bpy.props.BoolProperty(name="Show Job Output", default=False, options={'SKIP_SAVE'})
-    ui_show_overrides_main: bpy.props.BoolProperty(name="Show Overrides", default=True, options={'SKIP_SAVE'})
-    ui_show_dimensions: bpy.props.BoolProperty(name="Show Dimensions", default=False, options={'SKIP_SAVE'})
-    ui_show_format: bpy.props.BoolProperty(name="Show Format", default=False, options={'SKIP_SAVE'})
     ui_show_render: bpy.props.BoolProperty(name="Show Render", default=False, options={'SKIP_SAVE'})
     
-    ui_show_override_summary: bpy.props.BoolProperty(
-        name="Show Override Summary",
-        description="Display a summary of active overrides for the selected job",
-        default=False,
-        options={'SKIP_SAVE'}
-    )
 
-    show_preview_thumbnail: bpy.props.BoolProperty(
-        name="Show Preview Thumbnail",
-        default=True,
-        description="Show last rendered frame thumbnail",
-        options={'SKIP_SAVE'}
-    )
         
 
 

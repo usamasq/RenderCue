@@ -237,3 +237,12 @@ def test_profile_row_and_menu_draw(project, addon):
     texts = [i[2] for i in Menu.layout.items if i[0] == "op"]
     assert texts == ["Preview", "Draft", "Final", "Mine", "Use Preview for All Jobs"]
     assert Menu.layout.items[-1][3].all_jobs is True
+
+
+def test_confirm_dialog_shows_what_the_profile_renders(project, addon):
+    from rendercue import ui_helpers
+    job = _job(addon, project.scene("Shot", frames=(1, 10)), "Preview")
+    details = ui_helpers.get_job_confirmation_details(job)
+    assert details["profile_display"] == "Preview"
+    assert details["resolution_display"].endswith("4x4 (25%)")
+    assert details["frames_display"] == "5 frames (step 2)"

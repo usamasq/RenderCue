@@ -1,6 +1,6 @@
 # RenderCue 2.0 Plan: Minimal, Solid, User-Centered
 
-Status: **In progress** · December 2026 · M0, M1, the snapshot, the status bar, Pause and render profiles are built (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
+Status: **In progress** · December 2026 · M0, M1, the snapshot, the status bar, Pause, render profiles and the minimal panel are built. Next: the hallway test (M2b's "done when") (branch `claude/gracious-tesla-rz23ox`). Decisions are recorded in §8.
 
 ## 1. Why a reset
 
@@ -158,7 +158,7 @@ small, tested addition in `compat.py`, `paths.py` or a new job type, never in th
 | **M1.5 Snapshot and resume** ✅ | `snapshot.py`; Resume after Stop or after closing Blender; "Start Over With Your Changes"; no more auto-save of the user's file; minimum Blender 4.5 | Test: stop partway, edit and save the file, resume; every frame matches the original file |
 | **M1.6 Status bar and Pause** ✅ | Status bar indicator in every workspace (progress, time left, "file as of", Pause, Stop); Pause = stop after the current frame; notice when the file is saved during a render | A user can tell a render is running, and from which file, without opening RenderCue |
 | **M2a Render profiles** ✅ | Preview / Draft / Final + user profiles with + / −; "(modified)" with reset; per-profile output folders; Use for All Jobs; quick presets removed | A Preview and a Final of one scene render side by side without collisions (test) |
-| **M2b Minimal panel** | One panel in Properties → Output; Render menu entry; job row = scene + profile; the remaining overrides (engine, format, view layer, transparency, compositor, device, time limit, persistent data) move behind one "More" expander or go; dashboard, preview thumbnail and 3D Viewport panel removed; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
+| **M2b Minimal panel** ✅ (built; hallway test pending) | One panel in Properties → Output; Render menu entry; job row = scene + profile; the remaining overrides (engine, format, view layer, transparency, compositor, device, time limit, persistent data) move behind one "More" expander or go; dashboard, preview thumbnail and 3D Viewport panel removed; confirm dialog with issues; per-job results with Open folder / Log | Hallway test with 3–5 Blender users of different kinds, 5 tasks: queue two scenes as a draft; make one final; find out why a job failed; resume after closing Blender; tell from across the room that a render is running |
 | **M3 Release 2.0** | README rewritten around the one job to be done, migration notes, extension listing, replies to reviewers | Published; no "silent failure" reports for 4 weeks |
 
 ## 7. After 2.0: add features only when needed
@@ -196,6 +196,8 @@ A feature enters the plan when **all** of these hold:
 
 | Profile values | Preview 25% / 16 samples / every 2nd frame / simplified / no motion blur; Draft 50% / 64 samples; Final untouched. Burn-in off everywhere (a user profile can turn it on). |
 
+| Snapshot disk use | No option: the copy is what keeps "what you see is what renders" true, and it is usually small next to the frames. Instead: a free-space check before rendering (twice the .blend size plus 100 MB), deletion when the render completes, and **Discard** for a stopped render that won't be resumed. |
+
 ### Still open
 
-1. Snapshot disk use: a large .blend is copied once per render. Is that acceptable, or do we need an option for huge files?
+1. Code size is ~5,200 lines against the ~2,500 target. Left to trim: unused settings in `properties.py`, Blender 4.2 code paths in `version_compat.py`, webhooks (deferred in §4).

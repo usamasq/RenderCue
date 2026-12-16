@@ -14,17 +14,9 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5
 
 ## 🚀 Features
 
-- **Global Render Queue**: Add scenes from anywhere in your .blend file to a centralized, reorderable queue.
-- **True Background Rendering**: Renders are performed in a separate background process, keeping Blender completely responsive.
-- **Queue Health System**: Automatically validates your queue for errors (missing cameras, invalid paths) before you start, preventing wasted render time.
-- **Smart Overrides**: Instantly override settings per job without changing your scene data. Organized into collapsible sections:
-  - **Output Settings**: Custom Output Path, Camera, Transparent Background, and Compositor toggle.
-  - **Range & Resolution**: Frame Range (Start/End), Frame Step, and Resolution Scale %.
-  - **Format**: Change file format (PNG, EXR, JPEG, etc.) per job.
-  - **Render Engine**: Switch between Cycles, Eevee, and Workbench.
-  - **Quality**: Override Samples and Cycles-specific settings (Denoising, Device, Time Limit, Persistent Data).
-- **Context Menus**: Right-click any job to duplicate, remove, or jump to its scene.
-- **Smart Validation**: Inline warnings alert you to potential issues (e.g., missing cameras) before you render.
+- **Render queue**: Queue scenes from your .blend file, turn jobs on and off, and reorder them.
+- **True background rendering**: Each job renders in its own background Blender, so Blender stays responsive and one job can't affect another.
+- **Checks before rendering**: Missing cameras, output folders that clash, unbaked simulations and missing profiles are reported on the job and in the confirm dialog, before render time is wasted. Scenes that only use the Video Sequencer or the compositor don't need a camera.
 - **Renders what you see, and nothing you change later**: Pressing Render captures the file as it is, unsaved changes included. You can keep working, and even save, while it renders: your changes are used by the next render, never halfway through this one.
 - **Keeps going on failure**: If a job fails, the queue moves on to the next one. The job shows the reason, and **Log** opens that job's full render log.
 - **Render profiles**: Give each job a profile instead of setting overrides one by one:
@@ -39,7 +31,6 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5
 - **Notifications**:
   - **Desktop Notifications**: Native notifications on Windows, macOS and Linux when the queue finishes.
   - **Webhooks**: Send completion reports to your Discord or Slack channels.
-- **Detailed Summary**: View a comprehensive report of render times, successful frames, and errors upon completion.
 
 ## 📦 Installation
 
@@ -51,42 +42,41 @@ Built for modern pipelines, RenderCue fully supports **Blender 4.5 LTS through 5
 
 ## 🎮 Usage
 
+RenderCue lives in **Properties → Output → RenderCue**, with entries in the top bar's **Render** menu.
+
 ### 1. Building the Queue
 
-- Open the **RenderCue** panel in the Render Properties tab or N-Panel.
-- Click **Add All Scenes** or use the **[ + ]** button to populate your queue.
-- **Queue Health**: Check for inline warnings (e.g., "Scene has no camera") which will appear directly below the list or on specific jobs.
-- **Reordering**: Use the Arrow keys or right-click context menu (Move to Top/Bottom) to organize your sequence.
+- Click **+** to add the current scene (or use **Render → Add Scene to RenderCue**), or **Add All Scenes**.
+- Each row shows the job's checkbox, status, scene, profile and frames. Untick a job to skip it without removing it.
+- Reorder with the arrows; the **v** menu has Move to Top/Bottom, Go to Scene, Open Output Folder, Open Log and Check Queue.
 
 ![Building the Queue](assets/Features1.jpg)
 
-### 2. Configuring Jobs
+### 2. Setting Up a Job
 
-### 2. Configuring Jobs
+Select a job to see its settings below the list:
 
-- **Scene Summary**: Select a job to view its details (Engine, Resolution, Samples) in the summary card below the list.
-- **Overrides**: Expand the **Overides** section to change settings per-job:
-  - Enable specific overrides like **Resolution**, **Frame Range**, or **Camera**.
-  - **Tip**: Use the "Apply to All" button next to any setting to instantly propagate it to every job in the queue.
-- **Quick Switch**: Click the [👁] (eye) icon in the list or summary to instantly jump to that scene in the viewport.
+- **Problems** with the job (such as a missing camera) are shown at the top.
+- **Profile**: Preview, Draft, Final or one of your own, with a line saying what it does and which folder it writes to.
+- **Adjust This Job**: Resolution %, Samples, Denoise and Frame Step for this job only. Each starts from the profile's value; changing one marks the profile "(modified)".
+- **Frames, Camera, Output**: Tick to use a different frame range, camera or output folder than the scene's. Unticked, the row shows what the scene uses.
+- **More**: Engine, Format, View Layer, Transparent, Compositing, and Cycles device, time limit and persistent data.
 
 ![Configuring Jobs](assets/Features2.jpg)
 
 ### 3. Rendering
 
-- Click **Render Cue** to start.
-- Monitor progress via the **Rendering in Progress** panel, which shows:
-  - Job progress (e.g., "Job 1/5")
-  - Time Remaining (ETR)
-  - **Live Preview**: A thumbnail of the last rendered frame.
-  - **Queue Status**: A mini-view of upcoming jobs.
-- You can continue working in Blender while your renders churn in the background!
+- Click **Render Queue**, check the summary, and confirm.
+- While it renders, the panel and Blender's **status bar** show progress, time left and which version of the file is rendering, with **Pause** and **Stop**.
+- Keep working in Blender. Changes you make are used by the next render.
+- When it's done you get a desktop notification. A failed job shows the reason; **Log** opens its full log.
+- After Pause or Stop, **Resume** continues with the same version of the file. **Start Over With Your Changes** renders the current file, and the bin button discards the stopped render.
 
 ![Rendering](assets/Features3.jpg)
 
 ### Where Renders Go
 
-Pick an **Output Location** in the Global Output section:
+Pick an **Output Location** under **Where Renders Go**:
 
 - **Scene Output** (default): each scene renders to its own **Output Properties** path, exactly like Render Animation. `#` frame padding and Blender 5 path templates such as `{scene_name}` work. A scene still on Blender's default `/tmp/` path (or just `//`) falls back to *Next to Blend File*.
 - **Next to Blend File**: `//<BlendName>_RenderCue/<Scene>/<Scene>_####`

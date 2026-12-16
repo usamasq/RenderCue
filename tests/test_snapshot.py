@@ -206,3 +206,28 @@ def test_pause_during_a_video_finishes_the_video_first(project):
     assert len(project.files("video")) == 1
     assert run.jobs[1]["state"] == runner.PENDING
     assert project.files("seq") == []
+
+
+def test_not_enough_disk_space_is_reported(project):
+    project.save()
+    assert snapshot.space_error(project.blend) == ""
+    assert "Not enough disk space" in snapshot.space_error(project.blend, margin=10 ** 12)
+
+
+def test_discard_forgets_the_stopped_render_and_deletes_its_copy(project):
+    import rendercue
+    project.scene("Shot")
+    project.save()
+    snap = snapshot.create(project.blend)
+    run_dir = _fake_run(os.path.join(project.root, "runs"), "r", project.blend, snap,
+                        ["CANCELLED"], 1)
+    rendercue.register()
+    try:
+        settings = bpy.context.window_manager.rendercue
+        settings.resume_run_dir = run_dir
+        assert bpy.ops.rendercue.discard_resume() == {'FINISHED'}
+        assert not os.path.exists(snap)
+        assert settings.resume_run_dir == ""
+        assert os.path.isfile(project.blend)
+    finally:
+        rendercue.unregister()

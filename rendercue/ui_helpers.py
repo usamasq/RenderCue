@@ -2,7 +2,6 @@
 import bpy
 import os
 from . import version_compat
-from . import paths
 from . import checks
 
 # =============================================================================
@@ -118,223 +117,6 @@ OVERRIDE_METADATA = {
     },
 }
 
-def get_applicable_jobs_count(context, override_key, source_job):
-    """Calculate how many jobs can accept this override.
-    
-    Returns:
-        tuple: (applicable_count, total_count)
-    """
-    settings = context.window_manager.rendercue
-    all_jobs = settings.jobs
-    total = len(all_jobs)
-    
-    if total <= 1:
-        return 0, total # No other jobs to apply to
-        
-    meta = OVERRIDE_METADATA.get(override_key)
-    if not meta:
-        return 0, total
-        
-    apply_type = meta['apply']
-    
-    if apply_type == 'universal' or apply_type == 'warn':
-        return total, total
-        
-    applicable = 0
-    
-    if apply_type == 'smart_camera':
-        if not source_job.camera:
-            return 0, total
-        target_name = source_job.camera.name
-        for job in all_jobs:
-            if job.scene and target_name in job.scene.objects:
-                applicable += 1
-                
-    elif apply_type == 'smart_view_layer':
-        target_vl = source_job.view_layer
-        for job in all_jobs:
-            if job.scene and target_vl in [vl.name for vl in job.scene.view_layers]:
-                applicable += 1
-                
-    return applicable, total
-
-def get_override_summary(context, job):
-    """Get summary of active overrides for a job, grouped by category.
-    
-    Returns:
-        dict: {
-            'count': int,
-            'groups': list[dict] # List of groups with overrides
-        }
-    """
-    if not job:
-        return {'count': 0, 'groups': []}
-    
-    active_count = 0
-    groups_data = []
-    
-    for group_name, override_keys in OVERRIDE_GROUPS:
-        group_overrides = []
-        
-        for key in override_keys:
-            meta = OVERRIDE_METADATA.get(key)
-            if not meta:
-                continue
-                
-            # Check if override is active
-            is_active = getattr(job, meta['bool'])
-            if not is_active:
-                continue
-                
-            # Get value string
-            value_str = ""
-            if key == 'engine':
-                # Use version_compat for friendly engine names
-                val = getattr(job, meta['val'])
-                value_str = version_compat.get_engine_display_name(val)
-            elif key == 'format':
-                # Use RNA enum definition for friendly format names
-                val = getattr(job, meta['val'])
-                try:
-                    # Access the EnumProperty definition to get the display name
-                    value_str = job.bl_rna.properties[meta['val']].enum_items[val].name
-                except (KeyError, AttributeError):
-                    value_str = str(val)
-            elif key == 'frame_range':
-                value_str = f"{job.frame_start}-{job.frame_end}"
-            elif key == 'frame_step':
-                # Smart Frame Step: Show output count
-                frame_range = job.frame_end - job.frame_start
-                # Avoid division by zero if step is invalid (though min is 1)
-                step = max(1, job.frame_step)
-                output_count = (frame_range // step) + 1
-                value_str = f"{job.frame_step} ({output_count} frames)"
-            elif key == 'resolution':
-                value_str = f"{job.resolution_scale}%"
-            elif key == 'camera':
-                value_str = job.camera.name if job.camera else "None"
-            elif key == 'transparent':
-                value_str = 'Yes' if job.film_transparent else 'No'
-            elif key == 'compositor':
-                value_str = 'Yes' if job.use_compositor else 'No'
-            elif key == 'denoising':
-                value_str = 'Yes' if job.use_denoising else 'No'
-            elif key == 'persistent_data':
-                value_str = 'Yes' if job.use_persistent_data else 'No'
-            elif key == 'time_limit':
-                value_str = f"{job.time_limit}s"
-            elif key == 'output':
-                value_str = 'Custom'
-            else:
-                # Default: get value from property
-                val = getattr(job, meta['val'])
-                value_str = str(val)
-            
-            # Calculate Apply to All stats
-            applicable, total = get_applicable_jobs_count(context, key, job)
-            
-            group_overrides.append({
-                'key': key,
-                'display_name': meta['display'],
-                'value': value_str,
-                'bool_prop': meta['bool'],
-                'val_prop': meta['val'],
-                'apply_stats': (applicable, total),
-                'can_apply': applicable > 0
-            })
-            active_count += 1
-            
-        if group_overrides:
-            groups_data.append({
-                'name': group_name,
-                'icon': GROUP_ICONS.get(group_name, 'NONE'),
-                'overrides': group_overrides
-            })
-    
-    return {'count': active_count, 'groups': groups_data}
-
-def get_scene_statistics(context):
-    """Calculate scene availability and queue health statistics.
-    
-    Returns:
-        dict: {
-            'total': int,              # Total scenes in file
-            'with_cameras': int,       # Scenes that have a camera
-            'available': int,          # Scenes that can be added to queue
-            'in_queue': int,           # Scenes already in queue
-            'invalid_jobs': int,       # Jobs missing camera
-            'invalid_job_names': list  # Names of invalid jobs
-        }
-    """
-    settings = context.window_manager.rendercue
-    existing_scenes = {job.scene for job in settings.jobs if job.scene}
-    
-    total = len(bpy.data.scenes)
-    renderable = [s for s in bpy.data.scenes if s.camera or not checks.scene_needs_camera(s)]
-    with_cameras = len(renderable)
-    available = sum(
-        1 for s in bpy.data.scenes 
-        if s not in existing_scenes and s in renderable
-    )
-    in_queue = len(existing_scenes)
-    
-    # Check for invalid jobs in queue (no camera)
-    invalid_job_names = []
-    for job in settings.jobs:
-        if job.scene:
-            # Job is valid if: scene has camera OR job has camera override
-            has_camera = job.scene.camera is not None or not checks.scene_needs_camera(job.scene)
-            has_override = job.override_camera and job.camera is not None
-            if not has_camera and not has_override:
-                invalid_job_names.append(job.scene.name)
-    
-    return {
-        'total': total,
-        'with_cameras': with_cameras,
-        'available': available,
-        'in_queue': in_queue,
-        'invalid_jobs': len(invalid_job_names),
-        'invalid_job_names': invalid_job_names
-    }
-
-def get_queue_validation_summary(context):
-    """Per-job checks for display while drawing (no file system access).
-
-    Returns:
-        dict: {'errors': list[str], 'warnings': list[str], 'is_valid': bool}
-    """
-    settings = context.window_manager.rendercue
-    issues = []
-    if not settings.jobs:
-        issues.append(checks.Issue(checks.ERROR, None, "Queue is empty"))
-    elif not bpy.data.filepath:
-        issues.append(checks.Issue(checks.ERROR, None, "File not saved (save to render)"))
-    for i, job in enumerate(settings.jobs):
-        if getattr(job, "enabled", True):
-            issues.extend(checks.check_job(context, job, i + 1))
-    warnings, errors = checks.split(issues)
-    return {'errors': errors, 'warnings': warnings, 'is_valid': not errors}
-
-def get_mixed_engine_warning(settings):
-    """Check if queue has mixed render engines.
-    
-    Returns:
-        str or None: Warning message if mixed engines detected
-    """
-    if not settings.jobs:
-        return None
-    
-    engines = set()
-    for job in settings.jobs:
-        if job.scene:
-            engine = job.render_engine if job.override_engine else job.scene.render.engine
-            engines.add(engine)
-    
-    if len(engines) > 1:
-        return f"Queue uses {len(engines)} different engines"
-    
-    return None
-
 def validate_queue_for_render(context):
     """All pre-render checks as (warnings, errors) message lists (see checks.py)."""
     return checks.split(checks.check_queue(context))
@@ -362,12 +144,14 @@ def get_job_confirmation_details(job):
     base_y = int(res_y * base_scale / 100)
     base_res = f"{base_x}x{base_y} ({base_scale}%)"
     
-    final_scale = job.resolution_scale if job.override_resolution else base_scale
+    from . import jobs, profiles
+    quality = profiles.effective(job) or {}
+    final_scale = quality.get("resolution_percentage", base_scale)
     final_x = int(res_x * final_scale / 100)
     final_y = int(res_y * final_scale / 100)
     final_res = f"{final_x}x{final_y} ({final_scale}%)"
     
-    res_display = fmt(base_res, final_res, job.override_resolution)
+    res_display = fmt(base_res, final_res, final_scale != base_scale)
     
     # Engine
     base_engine = version_compat.get_engine_display_name(job.scene.render.engine)
@@ -384,14 +168,7 @@ def get_job_confirmation_details(job):
     
     # Frame Count (Calculated)
     # Use scene defaults when override is disabled
-    if job.override_frame_range:
-        start = job.frame_start
-        end = job.frame_end
-    else:
-        start = job.scene.frame_start
-        end = job.scene.frame_end
-    
-    step = job.frame_step if job.override_frame_step else job.scene.frame_step
+    start, end, step = jobs.frame_range(job)  # includes the profile's frame step
     count = max(0, (end - start) // max(1, step) + 1)
     frames_display = f"{count} frames"
     if step > 1:
@@ -410,6 +187,7 @@ def get_job_confirmation_details(job):
     
     return {
         'scene_name': job.scene.name,
+        'profile_display': profiles.label(job),
         'camera_display': camera_display,
         'resolution_display': res_display,
         'engine_display': engine_display,
